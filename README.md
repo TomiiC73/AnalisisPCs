@@ -4,9 +4,24 @@ Scripts de PowerShell para los pasos 2 a 10 de la auditoría. Leen información;
 
 ## Uso
 
-1. Conecte el pendrive llamado **PS3**. Los scripts pueden estar en el mismo pendrive o en el equipo.
-2. Con el usuario presente y **sin reiniciar**, haga doble clic en `EJECUTAR-AUDITORIA.cmd` y acepte el permiso de administrador.
-3. Escriba los tres datos que pide: número de ficha, persona que usa el equipo y auditor.
+El usuario debe estar presente y el equipo **sin reiniciar**.
+
+### Con un solo comando
+
+1. Conecte el pendrive llamado **PS3**.
+2. Abra el cmd y pegue esto. No importa en qué carpeta esté:
+
+```bat
+md C:\AnalisisPcs 2>nul & curl -fL -o C:\AnalisisPcs\a.zip https://github.com/TomiiC73/AnalisisPCs/archive/refs/heads/main.zip && tar -xf C:\AnalisisPcs\a.zip -C C:\AnalisisPcs --strip-components=1 && C:\AnalisisPcs\EJECUTAR-AUDITORIA.cmd
+```
+
+3. Acepte el permiso de administrador, si lo pide, y escriba el número de ficha, la persona que usa el equipo y el auditor.
+
+Descarga la última versión en `C:\AnalisisPcs` y la ejecuta. Necesita Internet y Windows 11, o Windows 10 versión 1803 o posterior. Las opciones se agregan al final del comando, por ejemplo ` -BusquedaCompleta`.
+
+### Sin Internet
+
+Copie la carpeta completa al pendrive o al equipo y haga doble clic en `EJECUTAR-AUDITORIA.cmd`.
 
 El informe se abre solo al terminar. También se puede ejecutar desde PowerShell:
 

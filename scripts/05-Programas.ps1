@@ -73,6 +73,9 @@ Intentar 'Firewall' {
     if ($n) { Nuevo-Hallazgo Alta 'Firewall de Windows desactivado' ($n.Name -join ', ') 'Activarlo en todos los perfiles, salvo que otro firewall lo reemplace.' }
 }
 
+# No se cuentan los archivos de este programa ni los resultados que guarda, por si están dentro de la PC.
+$propios = @(@('EJECUTAR-AUDITORIA.cmd', 'Ejecutar-Auditoria.ps1', 'Consolidar-Resultados.ps1', 'Borrar-Evidencia.ps1', 'lib\Comun.ps1') + @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' | ForEach-Object { "scripts\$($_.Name)" }) | ForEach-Object { Join-Path $script:RaizProyecto $_ })
+$patronResultados = '[\\/]\d\d-(Usuarios|Equipo|Procesos|Programas|Accesos|Eventos|Infostealers|Habitos|Cierre)[\\/][^\\/]+\.(csv|txt|json|zip)$'
 $script:Corte = ''
 $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
     $ejec = '.exe', '.scr', '.com', '.pif', '.hta', '.vbs', '.vbe', '.jse', '.wsf', '.msi'
@@ -119,7 +122,7 @@ $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
                 $firma = (Obtener-Firma $_.FullName).Estado
                 if ($firma -ne 'Valid') { $m += "ejecutable, firma: $firma" }
             } elseif ($pers -and $x -in $extra) { $m += "tipo de archivo riesgoso ($x)" }
-            if ($m) {
+            if ($m -and $_.FullName -notin $propios -and $_.FullName -notmatch $patronResultados) {
                 $script:Marcados++
                 $z = ''; $zona = ''
                 if (-not (Es-SoloNube $_)) { $z = (Get-Content -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue) -join "`n" }
