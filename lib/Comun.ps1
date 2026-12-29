@@ -32,10 +32,47 @@ function Iniciar-Paso([string]$Carpeta, [int]$Numero, [string]$Nombre) {
     $script:Paso = $Numero
     $script:Dir = Join-Path $Carpeta ('{0:00}-{1}' -f $Numero, $Nombre)
     New-Item -ItemType Directory -Path $script:Dir -Force | Out-Null
+    # Total de controles del paso, para la barra. Los pasos con controles en bucle lo ajustan.
+    $script:Hechos = 0
+    $script:Total = @(Select-String -LiteralPath $MyInvocation.ScriptName -Pattern "(Intentar|Mostrar-Control) ['`"]" -AllMatches | ForEach-Object { $_.Matches }).Count
+    $script:NombrePaso = $Nombre
     Write-Host ("`n=== Paso {0}: {1} ===" -f $Numero, $Nombre) -ForegroundColor Cyan
 }
 
+# Barra del paso: qué control se está haciendo.
+function Mostrar-Control([string]$Control) {
+    $script:Hechos++
+    if ($script:Hechos -gt $script:Total) { $script:Total = $script:Hechos }
+    $script:RelojControl = [Diagnostics.Stopwatch]::StartNew(); $script:UltimoAvance = -1000; $script:Leidos = 0
+    Write-Progress -Id 2 -ParentId 1 -Activity 'Detalle' -Completed
+    Write-Progress -Id 1 -ParentId 0 -Activity "Paso $($script:Paso): $($script:NombrePaso)" -Status "Control $($script:Hechos) de $($script:Total): $Control" -PercentComplete ([int](100 * ($script:Hechos - 1) / $script:Total))
+}
+
+# Barra de detalle, como mucho cuatro veces por segundo para no frenar el escaneo.
+function Avance([string]$Estado, [string]$Actual = ' ', [double]$Porcentaje = -1) {
+    if (-not $script:RelojControl) { return }
+    $ms = $script:RelojControl.ElapsedMilliseconds
+    if ($ms - $script:UltimoAvance -lt 250) { return }
+    $script:UltimoAvance = $ms
+    Write-Progress -Id 2 -ParentId 1 -Activity ('Trabajando hace {0:mm\:ss}' -f $script:RelojControl.Elapsed) -Status $Estado -CurrentOperation $Actual -PercentComplete ([int][math]::Min(100, $Porcentaje))
+}
+
+# Corre una consulta que puede demorar sin dar señales y muestra el tiempo transcurrido.
+function Esperar-Trabajo([string]$Texto, [scriptblock]$Bloque, [int]$MaxSegundos = 600) {
+    $j = Start-Job -ScriptBlock $Bloque
+    try {
+        while ("$($j.State)" -in 'NotStarted', 'Running') {
+            if ($script:RelojControl.Elapsed.TotalSeconds -gt $MaxSegundos) { throw "Sin respuesta en $([int]($MaxSegundos / 60)) minutos" }
+            Avance $Texto
+            Start-Sleep -Milliseconds 300
+        }
+        Receive-Job $j -ErrorAction Stop
+    } finally { Remove-Job $j -Force }
+}
+
 function Terminar-Paso {
+    Write-Progress -Id 2 -ParentId 1 -Activity 'Detalle' -Completed
+    Write-Progress -Id 1 -ParentId 0 -Activity 'Paso' -Completed
     $d = Join-Path $script:Carpeta '_datos'
     New-Item -ItemType Directory -Path $d -Force | Out-Null
     $o = [pscustomobject]@{ Paso = $script:Paso; Hallazgos = @($script:Hallazgos); NoVerificado = @($script:NoVerificado) }
@@ -50,9 +87,11 @@ function Nuevo-Hallazgo {
 
 # Ejecuta un control. Si falla queda como "no verificado": un error nunca se informa como "sin problemas".
 function Intentar([string]$Control, [scriptblock]$Bloque) {
-    Write-Host "  - $Control"
-    try { & $Bloque }
+    Mostrar-Control $Control
+    Write-Host "  [$($script:Hechos)/$($script:Total)] $Control... " -NoNewline
+    try { & $Bloque; Write-Host ('listo ({0:0} s)' -f $script:RelojControl.Elapsed.TotalSeconds) -ForegroundColor DarkGray }
     catch {
+        Write-Host 'sin verificar' -ForegroundColor Yellow
         [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = $script:Paso; Control = $Control; Motivo = $_.Exception.Message })
         Write-Warning "$Control : $($_.Exception.Message)"
     }
@@ -172,10 +211,12 @@ function Obtener-MiembrosGrupo([string]$Nombre) {
     }
 }
 
+function Contar-Evento { $script:Leidos++; if ($script:Leidos % 20 -eq 0) { Avance "$($script:Leidos) eventos leídos" } }
+
 function Leer-Eventos([hashtable]$Filtro, [int]$Max = 0) {
     $a = @{ FilterHashtable = $Filtro; ErrorAction = 'Stop' }
     if ($Max) { $a.MaxEvents = $Max }
-    try { Get-WinEvent @a }
+    try { Get-WinEvent @a | ForEach-Object { Contar-Evento; $_ } }
     catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { throw } }
 }
 

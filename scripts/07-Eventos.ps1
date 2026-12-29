@@ -8,6 +8,7 @@ $crudo = Join-Path $script:Dir 'registros'; New-Item -ItemType Directory $crudo 
 $logs = 'Security', 'System', 'Application', 'Windows PowerShell', 'Microsoft-Windows-PowerShell/Operational', 'Microsoft-Windows-Windows Defender/Operational', 'Microsoft-Windows-TaskScheduler/Operational',
     'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational', 'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational', 'Microsoft-Windows-TerminalServices-RDPClient/Operational', 'Microsoft-Windows-WMI-Activity/Operational',
     'Microsoft-Windows-Windows Firewall With Advanced Security/Firewall', 'Microsoft-Windows-Bits-Client/Operational'
+$script:Total += $logs.Count + 1 # un control por registro y tres grupos de eventos
 $cob = @(foreach ($l in $logs) {
     Intentar "Copia de $l" {
         $i = Get-WinEvent -ListLog $l -ErrorAction Stop

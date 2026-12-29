@@ -9,7 +9,9 @@ $tcp = @(Intentar 'Conexiones TCP' { Get-NetTCPConnection -ErrorAction Stop })
 $udp = @(Intentar 'Puertos UDP' { Get-NetUDPEndpoint -ErrorAction Stop })
 
 $procesos = @(Intentar 'Procesos' {
-    foreach ($p in Get-CimInstance Win32_Process -ErrorAction Stop) {
+    $todos = @(Get-CimInstance Win32_Process -ErrorAction Stop); $i = 0
+    foreach ($p in $todos) {
+        $i++; Avance "Proceso $i de $($todos.Count)" "$($p.Name) $($p.ExecutablePath)" (100 * $i / $todos.Count)
         $u = ''; try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; if ($o.User) { $u = "$($o.Domain)\$($o.User)" } } catch { }
         $f = Obtener-Firma $p.ExecutablePath
         $m = @()
@@ -30,7 +32,9 @@ foreach ($p in $procesos | Where-Object Revisar | Sort-Object Ruta, Revisar -Uni
 }
 
 $servicios = @(Intentar 'Servicios' {
-    foreach ($s in Get-CimInstance Win32_Service -ErrorAction Stop) {
+    $todos = @(Get-CimInstance Win32_Service -ErrorAction Stop); $i = 0
+    foreach ($s in $todos) {
+        $i++; Avance "Servicio $i de $($todos.Count)" $s.DisplayName (100 * $i / $todos.Count)
         $exe = Obtener-RutaExe $s.PathName
         if ($exe -match '(?i)\\svchost\.exe$') {
             $dll = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)\Parameters" -ErrorAction SilentlyContinue).ServiceDll

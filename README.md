@@ -11,15 +11,17 @@ Scripts de PowerShell para los pasos 2 a 10 de la auditoría. Leen información;
 powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1
 ```
 
-El usuario auditado debe tener su sesión iniciada, aunque la elevación use otra cuenta. El resultado queda en `Resultados\EQUIPO_FECHA\INFORME.html`.
+Al empezar muestra el nombre de la máquina y pide solo tres datos: número de ficha, persona que usa el equipo y auditor.
+
+El usuario auditado debe tener su sesión iniciada, aunque la elevación use otra cuenta. El resultado queda en `Resultados\FICHA_FECHA\INFORME.html`.
 
 Para retomar una revisión:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1 -Continuar .\Resultados\EQUIPO_FECHA -Pasos "8,9,10"
+powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1 -Continuar .\Resultados\FICHA_FECHA -Pasos "8,9,10"
 ```
 
-`-NoInteractivo` no hace preguntas: la entrevista y el MFA quedan como "sin responder". `-SinInternet` omite las consultas a winget y Windows Update. La consulta a winget acepta los términos de su origen de paquetes.
+`-ConPreguntas` agrega preguntas sobre sistemas web, MFA, credenciales filtradas y la validación de la matriz; sin esa opción quedan como pendientes. Las barras muestran la etapa, el control en curso y el detalle, con el tiempo transcurrido. `-SinInternet` omite las consultas a winget y Windows Update. La consulta a winget acepta los términos de su origen de paquetes.
 
 ## Configuración opcional
 
@@ -30,11 +32,11 @@ No hace falta configurar nada: el escaneo detecta las herramientas remotas, las 
 | Paso | Script | Parte manual |
 |---|---|---|
 | 1. Consentimiento | No se ejecuta | Cubierto por el contrato firmado con la empresa; conservar una copia |
-| 2. Usuarios | `02-Usuarios.ps1` | Entrevista |
+| 2. Usuarios | `02-Usuarios.ps1` | Entrevista, fuera del script |
 | 3. Equipo | `03-Equipo.ps1` | |
 | 4. Procesos y servicios | `04-Procesos.ps1` | Revisar lo marcado |
 | 5. Programas, archivos y antivirus | `05-Programas.ps1` | Revisar lo marcado |
-| 6. Accesos | `06-Accesos.ps1` | Agregar sistemas web y confirmar MFA |
+| 6. Accesos | `06-Accesos.ps1` | Agregar sistemas web y confirmar MFA (`-ConPreguntas`) |
 | 7. Eventos y Registro | `07-Eventos.ps1` | Revisar el resumen |
 | 8. Infostealers | `08-Infostealers.ps1` | Consultar credenciales filtradas y confirmar indicios |
 | 9. Hábitos | `09-Habitos.ps1` | |

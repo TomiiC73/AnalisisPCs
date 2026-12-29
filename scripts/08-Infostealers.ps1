@@ -42,7 +42,9 @@ $pers = @(Intentar 'Persistencia: claves de inicio y carpetas Inicio' {
 $pers += @(Intentar 'Persistencia: tareas programadas' {
     foreach ($t in Get-ScheduledTask -ErrorAction Stop | Where-Object { "$($_.State)" -ne 'Disabled' }) { foreach ($a in $t.Actions) { if ($a.Execute) { [pscustomobject]@{ Lugar = "Tarea $($t.TaskPath)"; Nombre = $t.TaskName; Comando = "`"$($a.Execute.Trim('"'))`" $($a.Arguments)" } } } }
 })
+$i = 0
 $pers = @(foreach ($x in $pers) {
+    $i++; Avance "Elemento de inicio $i de $($pers.Count)" $x.Nombre (100 * $i / $pers.Count)
     $exe = Obtener-RutaExe $x.Comando; $f = Obtener-Firma $exe; $m = @()
     if ($x.Comando -match $PatronComandoSospechoso) { $m += 'comando sospechoso' }
     if (Firma-Mala $f.Estado) { $m += "firma: $($f.Estado)" }
@@ -82,8 +84,6 @@ Intentar 'Extensiones de navegador' {
     Guardar-Csv 'extensiones' $x
     $a = @($x | Where-Object AccesoAmplio); if ($a) { Nuevo-Hallazgo Baja 'Extensiones de navegador con acceso amplio' "$($a.Count) (ver extensiones.csv)" 'Quitar las que no se necesiten.' }
 }
-$ent = Leer-Json (Join-Path $Carpeta '_datos\entrevista.json')
-if (Es-Si $ent.PidieronPegar) { Indicio 'Sospechoso' 'Entrevista' 'La persona recuerda una página que pidió pegar un comando' }
 # Consultar filtraciones implica enviar el correo a un tercero: se hace a mano y se anota el resultado.
 $fil = Preguntar '¿Se encontraron credenciales filtradas (Have I Been Pwned u otro servicio, consulta manual)? (s/n)' (-not $NoInteractivo)
 if (Es-Si $fil) { Indicio 'Sospechoso' 'Credenciales filtradas' 'Consulta manual positiva' }

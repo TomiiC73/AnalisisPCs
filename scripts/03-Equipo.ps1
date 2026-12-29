@@ -35,6 +35,7 @@ Intentar 'Sistema operativo y soporte' {
 Intentar 'Uso de procesador, RAM y disco (10 s)' {
     # Clases CIM en lugar de Get-Counter, cuyos nombres cambian con el idioma de Windows.
     $m = 1..5 | ForEach-Object {
+        Avance "Medición $_ de 5" ' ' (20 * $_)
         $p = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop
         $d = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
         $o = Get-CimInstance Win32_OperatingSystem

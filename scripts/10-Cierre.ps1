@@ -4,6 +4,7 @@ param([Parameter(Mandatory)][string]$Carpeta, [switch]$NoInteractivo)
 Iniciar-Paso $Carpeta 10 'Cierre'
 $orden = @{ Critica = 0; Alta = 1; Media = 2; Baja = 3; Info = 4 }
 $h = @(); $nv = @()
+Mostrar-Control 'Clasificando hallazgos'
 foreach ($n in 2..9) {
     $j = Leer-Json (Join-Path $Carpeta ('_datos\paso{0:00}.json' -f $n))
     if ($j) { $h += @($j.Hallazgos | Where-Object { $_ }); $nv += @($j.NoVerificado | Where-Object { $_ }) }
@@ -21,6 +22,7 @@ if ($matriz) {
     $matriz | Format-Table Sistema, Cuenta, MFA, Administrador -AutoSize | Out-Host
     if (Es-Si (Preguntar '¿La persona validó esta matriz de accesos? (s/n)' (-not $NoInteractivo))) { foreach ($m in $matriz) { $m.Validado = Get-Date -Format 'yyyy-MM-dd' }; $matriz | Export-Csv $fm -NoTypeInformation -Encoding UTF8 -Delimiter ';' }
 }
+Mostrar-Control 'Armando el informe'
 function E($t) { [Net.WebUtility]::HtmlEncode("$t") }
 function Tabla($d, [string[]]$cols) {
     if (-not @($d).Count) { return '<p>Sin registros.</p>' }
@@ -31,19 +33,20 @@ $ficha = @(if ($fi) { $fi.PSObject.Properties | ForEach-Object { [pscustomobject
 $cuenta = ($orden.Keys | Sort-Object { $orden[$_] } | ForEach-Object { $s = $_; "$s`: $(@($h | Where-Object Severidad -eq $s).Count)" }) -join ' &middot; '
 $ri = if ($inf) { "$($inf.Resultado) $(if ($inf.Nota) { "($($inf.Nota))" })" } else { 'No evaluado' }
 @"
-<!doctype html><html lang="es"><meta charset="utf-8"><title>Informe $env:COMPUTERNAME</title>
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Informe $(E $c.Ficha) $env:COMPUTERNAME</title>
 <style>body{font:11pt Calibri,sans-serif;max-width:28cm;margin:1cm auto;padding:0 1cm;color:#222}table{border-collapse:collapse;width:100%;margin-bottom:1cm}td,th{border:1px solid #bbb;padding:5px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;white-space:nowrap}
 .Critica td:first-child{border-left:7px solid #a00}.Alta td:first-child{border-left:7px solid #e06000}.Media td:first-child{border-left:7px solid #d9a800}.Baja td:first-child{border-left:7px solid #4080c0}</style>
-<h1>Informe de seguridad: $(E $env:COMPUTERNAME)</h1>
-<p><b>Persona:</b> $(E $c.Persona) &middot; <b>Responsable:</b> $(E $c.Responsable) &middot; <b>Fecha:</b> $(Get-Date -Format 'yyyy-MM-dd') &middot; <b>Borrar evidencia desde:</b> $(E $c.BorrarDesde)<br><b>Autorización de la revisión:</b> $(E $c.Autorizacion)</p>
+<h1>Informe de seguridad: $(E $c.Ficha)</h1>
+<p><b>Máquina:</b> $(E $env:COMPUTERNAME) &middot; <b>Persona:</b> $(E $c.Persona) &middot; <b>Auditor:</b> $(E $c.Auditor) &middot; <b>Fecha:</b> $(Get-Date -Format 'yyyy-MM-dd') &middot; <b>Borrar evidencia desde:</b> $(E $c.BorrarDesde)<br><b>Autorización de la revisión:</b> $(E $c.Autorizacion)</p>
 <p><b>Infostealers:</b> $(E $ri)<br><b>Hallazgos:</b> $cuenta</p>
-<p>Los resultados automáticos son preliminares: el responsable debe revisarlos antes de entregar el informe.</p>
+<p>Los resultados automáticos son preliminares: el auditor debe revisarlos antes de entregar el informe.</p>
 <h2>Cinco acciones prioritarias</h2>$(Tabla $acc @('Severidad','Titulo','Casos','Accion'))
 <h2>Controles sin verificar</h2>$(Tabla $nv @('Paso','Control','Motivo'))
 <h2>Hallazgos</h2>$(Tabla $h @('Severidad','Paso','Titulo','Detalle','Accion'))
 <h2>Matriz de accesos</h2>$(Tabla $matriz @('Persona','Usuario','Sistema','Cuenta','MFA','Administrador','Origen','Validado'))
 <h2>Ficha técnica</h2>$(Tabla $ficha @('Dato','Valor'))</html>
 "@ | Out-File (Join-Path $Carpeta 'INFORME.html') -Encoding UTF8
+Mostrar-Control 'Calculando huellas SHA-256'
 $man = Join-Path $Carpeta 'manifiesto-sha256.csv'
 Get-ChildItem -LiteralPath $Carpeta -Recurse -File | Where-Object FullName -ne $man | Get-FileHash -Algorithm SHA256 | Select-Object Hash, Path | Export-Csv $man -NoTypeInformation -Encoding UTF8 -Delimiter ';'
 Write-Host "`nInforme: $(Join-Path $Carpeta 'INFORME.html')" -ForegroundColor Green

@@ -13,16 +13,8 @@ foreach ($f in Get-ChildItem (Join-Path $Carpeta '_datos') -Filter 'paso0[2-8].j
         if ($h.Titulo -match 'pirata|administradora|compartida|sin MFA|archivos con contraseñas|P2P|desactualizados|pendientes|Acceso remoto no') { Habito $h.Severidad $h.Titulo $h.Detalle $h.Accion -YaInformado }
     }
 }
-$e = Leer-Json (Join-Path $Carpeta '_datos\entrevista.json')
-if ($e) {
-    if (Es-No $e.MfaCorreo) { Habito Alta 'Correo sin MFA' 'Entrevista' 'Activar el segundo factor en el correo.' }
-    if (Es-Si $e.ClavesNavegador) { Habito Alta 'Claves guardadas en el navegador' 'Entrevista' 'Pasarlas a un gestor de contraseñas y borrarlas del navegador.' }
-    if (Es-Si $e.ReutilizaClaves) { Habito Alta 'Reutiliza contraseñas' 'Entrevista' 'Usar una clave distinta por sitio con un gestor.' }
-    if (Es-No $e.GestorClaves) { Habito Baja 'No usa gestor de contraseñas' 'Entrevista' 'Proveer un gestor de contraseñas.' }
-    if (Es-Si $e.UsoPersonal) { Habito Media 'Uso personal o familiar del equipo' 'Entrevista' 'Separar el uso laboral del personal.' }
-    if (Es-No $e.CopiasSeguridad) { Habito Alta 'Sin copias de seguridad' 'Entrevista' 'Configurar una copia automática y probar la restauración.' }
-    $sr = @($e.PSObject.Properties | Where-Object Value -eq 'Sin responder'); if ($sr) { [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = 9; Control = 'Entrevista'; Motivo = "Sin responder: $($sr.Name -join ', ')" }) }
-} else { [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = 9; Control = 'Entrevista'; Motivo = 'Falta el paso 2' }) }
+# No se pueden comprobar desde el equipo: hay que consultarlo con la persona.
+[void]$script:NoVerificado.Add([pscustomobject]@{ Paso = 9; Control = 'Hábitos que dependen de la persona'; Motivo = 'Consultar MFA, claves en el navegador, reutilización de claves, uso compartido y copias de seguridad' })
 
 Intentar 'Claves en el navegador' {
     Guardar-Csv 'almacenes-navegador' @(foreach ($p in Obtener-Perfiles) {

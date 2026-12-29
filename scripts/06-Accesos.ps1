@@ -4,6 +4,7 @@ param([Parameter(Mandatory)][string]$Carpeta, [int]$Dias = 60, [switch]$NoIntera
 Iniciar-Paso $Carpeta 6 'Accesos'
 $cfg = Get-Config; $int = -not $NoInteractivo; $desde = (Get-Date).AddDays(-$Dias)
 $perfiles = @(Intentar 'Perfiles' { Obtener-Perfiles })
+$script:Total += $perfiles.Count + @($perfiles | Where-Object Cargado).Count - 2 # dos controles por perfil
 $noCargados = @($perfiles | Where-Object { -not $_.Cargado })
 if ($noCargados) { [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = 6; Control = 'Registro de otros usuarios (RDP, PuTTY, Win+R, inicio)'; Motivo = "Sin sesión iniciada: $($noCargados.Usuario -join ', ')" }) }
 

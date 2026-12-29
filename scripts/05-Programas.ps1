@@ -17,15 +17,20 @@ else {
         $sal = Join-Path $script:Dir 'programas-desactualizados.txt'
         $p = Start-Process winget.exe -ArgumentList 'upgrade --include-unknown --accept-source-agreements --disable-interactivity' -RedirectStandardOutput $sal -NoNewWindow -PassThru
         $null = $p.Handle
-        if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'winget no respondió en 3 minutos' }
+        while (-not $p.WaitForExit(300)) {
+            Avance 'Consultando versiones nuevas en Internet (hasta 3 minutos)'
+            if ($script:RelojControl.Elapsed.TotalSeconds -gt 180) { $p.Kill(); throw 'winget no respondió en 3 minutos' }
+        }
         if ($p.ExitCode -ne 0) { throw "winget terminó con código $($p.ExitCode)" }
         # Los identificadores no dependen del idioma: cada fila termina en el origen "winget".
         $n = @(Get-Content $sal -Encoding UTF8 | Where-Object { $_ -match '\swinget\s*$' }).Count
         if ($n) { Nuevo-Hallazgo Media 'Programas desactualizados' "$n programas (ver programas-desactualizados.txt)" 'Actualizar los programas, empezando por navegadores, lectores de PDF y acceso remoto.' }
     }
     Intentar 'Actualizaciones de Windows pendientes' {
-        $r = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')
-        $u = @($r.Updates | ForEach-Object { [pscustomobject]@{ Titulo = $_.Title; Gravedad = $_.MsrcSeverity; Publicada = $_.LastDeploymentChangeTime; KB = (@($_.KBArticleIDs) -join ', ') } })
+        $u = @(Esperar-Trabajo 'Consultando Windows Update (hasta 10 minutos)' {
+            $r = (New-Object -ComObject Microsoft.Update.Session -ErrorAction Stop).CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')
+            $r.Updates | ForEach-Object { [pscustomobject]@{ Titulo = $_.Title; Gravedad = $_.MsrcSeverity; Publicada = $_.LastDeploymentChangeTime; KB = (@($_.KBArticleIDs) -join ', ') } }
+        } | Select-Object Titulo, Gravedad, Publicada, KB)
         Guardar-Csv 'windows-pendientes' $u
         if ($u) { Nuevo-Hallazgo $(if ($u.Gravedad -match 'Critical|Important') { 'Alta' } else { 'Media' }) 'Actualizaciones de Windows pendientes' "$($u.Count) pendientes" 'Instalar las actualizaciones y reiniciar.' }
     }
@@ -83,10 +88,14 @@ $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
         Get-ChildItem -LiteralPath "$($u.DeviceID)\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
             $_.Name -notmatch '^(?i)(Windows(\.old)?|Program Files( \(x86\))?|ProgramData|Users|\$.*|System Volume Information|Recovery|MSOCache)$' } | ForEach-Object { $lugares += , @($_.FullName, $true) }
     }
+    $i = 0; $script:Vistos = 0; $script:Marcados = 0
     foreach ($l in $lugares) {
+        $i++
         if (-not (Test-Path -LiteralPath $l[0])) { continue }
         Get-ChildItem -LiteralPath $l[0] -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git)\\' } | ForEach-Object {
             $x = $_.Extension.ToLower(); $m = @(); $pers = $l[1]
+            $script:Vistos++
+            if ($script:Vistos % 100 -eq 0 -or $x -in $ejec) { Avance "Carpeta $i de $($lugares.Count) | $($script:Vistos) archivos revisados | $($script:Marcados) para revisar" $_.FullName (100 * ($i - 1) / $lugares.Count) }
             if ($_.Name -match '(?i)\.(pdf|docx?|xlsx?|jpe?g|png|txt|mp4|zip)\s*\.(exe|scr|com|pif|js|vbs|hta|bat|cmd|lnk)$') { $m += 'doble extensión' }
             if ($_.Name -match $PatronPirateria -and ($pers -or $x -in $ejec)) { $m += 'posible pirata/activador' }
             if ($pers -and $_.Name -match '(?i)contrase.a|passwords?|passwd|(^|[ _-])claves?([ _.-]|$)|credenciales' -and $x -in '.txt', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.pdf', '.rtf', '.odt') { $m += 'posible archivo con claves (no se abrió)' }
@@ -96,6 +105,7 @@ $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
                 if ($firma -ne 'Valid') { $m += "ejecutable, firma: $firma" }
             } elseif ($pers -and $x -in $extra) { $m += "tipo de archivo riesgoso ($x)" }
             if ($m) {
+                $script:Marcados++
                 $z = ''; $zona = ''
                 if (-not (Es-SoloNube $_)) { $z = (Get-Content -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue) -join "`n" }
                 if ($z -match 'HostUrl=(\w+://[^/\s?]+)') { $zona = $Matches[1] -replace '//[^@/]+@', '//' } elseif ($z -match 'ZoneId=3') { $zona = 'Internet' }
