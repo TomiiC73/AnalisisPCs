@@ -1,5 +1,8 @@
-﻿# Une los hallazgos y las matrices de todos los equipos auditados en dos CSV.
-param([string]$Origen = (Join-Path $PSScriptRoot 'Resultados'))
+﻿# Une los hallazgos y las matrices de todos los equipos auditados en dos CSV. Usa el pendrive si está conectado.
+param([string]$Origen)
+. (Join-Path $PSScriptRoot 'lib\Comun.ps1')
+if (-not $Origen) { $Origen = Obtener-CarpetaResultados }
+Write-Host "Carpeta: $Origen"
 $h = @(); $m = @()
 foreach ($d in Get-ChildItem -LiteralPath $Origen -Directory -ErrorAction Stop) {
     $f = Join-Path $d.FullName '10-Cierre\hallazgos.csv'

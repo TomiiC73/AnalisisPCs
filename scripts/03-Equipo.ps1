@@ -1,13 +1,13 @@
 ﻿# Paso 3: ficha técnica y uso de recursos.
-param([Parameter(Mandatory)][string]$Carpeta)
+param([Parameter(Mandatory)][string]$Carpeta, [switch]$SinInternet)
 . (Join-Path $PSScriptRoot '..\lib\Comun.ps1')
 Iniciar-Paso $Carpeta 3 'Equipo'
-$ficha = [ordered]@{ Equipo = $env:COMPUTERNAME; FechaRevision = (Get-Date -Format 'yyyy-MM-dd HH:mm') }
+$ficha = [ordered]@{ Equipo = $env:COMPUTERNAME; FechaRevision = (Fecha (Get-Date)) }
 
 Intentar 'Hardware' {
     $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop; $b = Get-CimInstance Win32_BIOS; $c = Get-CimInstance Win32_Processor | Select-Object -First 1
     $ficha.Fabricante = $cs.Manufacturer; $ficha.Modelo = $cs.Model; $ficha.NumeroSerie = $b.SerialNumber
-    $ficha.BIOS = "$($b.SMBIOSBIOSVersion) ($($b.ReleaseDate))"; $ficha.Procesador = $c.Name
+    $ficha.BIOS = "$($b.SMBIOSBIOSVersion) ($(Fecha $b.ReleaseDate 'dd/MM/yyyy'))"; $ficha.Procesador = $c.Name
     $ficha.Nucleos = $c.NumberOfCores; $ficha.RAM_GB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
     $ficha.Dominio = $cs.Domain; $ficha.UnidoADominio = $cs.PartOfDomain
 }
@@ -16,21 +16,21 @@ Intentar 'Sistema operativo y soporte' {
     $r = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $build = [int]$os.BuildNumber
     $ficha.SistemaOperativo = $os.Caption; $ficha.Version = $r.DisplayVersion; $ficha.Build = "$build.$($r.UBR)"; $ficha.Edicion = $r.EditionID
-    $ficha.Arquitectura = $os.OSArchitecture; $ficha.InstaladoEl = $os.InstallDate; $ficha.UltimoInicio = $os.LastBootUpTime
+    $ficha.Arquitectura = $os.OSArchitecture; $ficha.InstaladoEl = Fecha $os.InstallDate; $ficha.UltimoInicio = Fecha $os.LastBootUpTime
     # Fin de soporte publicado por Microsoft: Home/Pro y Enterprise/Education. Actualizar con cada versión nueva.
-    $fin = @{ 19045 = '2025-10-14', '2025-10-14'; 22621 = '2024-10-08', '2025-10-14'; 22631 = '2025-11-11', '2026-11-10'; 26100 = '2026-10-13', '2027-10-12'; 26200 = '2027-10-12', '2028-10-10' }
+    $fin = @{ 22000 = '2023-10-10', '2024-10-08'; 19045 = '2025-10-14', '2025-10-14'; 22621 = '2024-10-08', '2025-10-14'; 22631 = '2025-11-11', '2026-11-10'; 26100 = '2026-10-13', '2027-10-12'; 26200 = '2027-10-12', '2028-10-10'; 26300 = '2028-10-10', '2029-10-09'; 28000 = '2028-03-14', '2029-03-13' }
     if ($r.EditionID -match 'EnterpriseS|IoT') { $ficha.FinSoporte = 'Edición LTSC/IoT: verificar en Microsoft Lifecycle' }
     elseif ($fin.ContainsKey($build)) {
         $f = $fin[$build][[int]($r.EditionID -match 'Enterprise|Education')]
-        $ficha.FinSoporte = $f
-        if ((Get-Date) -gt [datetime]$f) {
+        $f = [datetime]$f; $vence = $f; $f = Fecha $f 'dd/MM/yyyy'; $ficha.FinSoporte = $f
+        if ((Get-Date) -gt $vence) {
             if ($build -lt 22000) { Nuevo-Hallazgo Alta 'Windows 10 fuera de soporte general' "$($os.Caption) $($r.DisplayVersion), fin $f" 'Migrar a Windows 11 o confirmar que el equipo tiene actualizaciones extendidas (ESU) activas.' }
             else { Nuevo-Hallazgo Alta 'Versión de Windows fuera de soporte' "$($os.Caption) $($r.DisplayVersion), fin $f" 'Actualizar a una versión de Windows 11 con soporte.' }
         }
     }
     elseif ($build -lt 22000) { $ficha.FinSoporte = 'Vencido'; Nuevo-Hallazgo Critica 'Versión antigua de Windows sin soporte' "Build $build" 'Actualizar o reemplazar el equipo.' }
     else { $ficha.FinSoporte = 'Build no incluida en la tabla: verificar en Microsoft Lifecycle' }
-    if (((Get-Date) - $os.LastBootUpTime).TotalDays -gt 30) { Nuevo-Hallazgo Baja 'Equipo sin reiniciar hace más de 30 días' "$($os.LastBootUpTime)" 'Reiniciar al terminar la revisión para aplicar actualizaciones.' }
+    if (((Get-Date) - $os.LastBootUpTime).TotalDays -gt 30) { Nuevo-Hallazgo Baja 'Equipo sin reiniciar hace más de 30 días' (Fecha $os.LastBootUpTime) 'Reiniciar al terminar la revisión para aplicar actualizaciones.' }
 }
 Intentar 'Uso de procesador, RAM y disco (10 s)' {
     # Clases CIM en lugar de Get-Counter, cuyos nombres cambian con el idioma de Windows.
@@ -70,6 +70,21 @@ Intentar 'Red' {
     Guardar-Csv 'red' (Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop | Select-Object Description, MACAddress,
         @{n = 'IP'; e = { $_.IPAddress -join ', ' } }, @{n = 'Puerta'; e = { $_.DefaultIPGateway -join ', ' } }, @{n = 'DNS'; e = { $_.DNSServerSearchOrder -join ', ' } })
 }
+$ficha.Hora = Intentar 'Hora y zona horaria' {
+    $h = "$(Fecha (Get-Date) 'dd/MM/yyyy HH:mm:ss'), $([TimeZoneInfo]::Local.DisplayName)"
+    if ($SinInternet) { "$h. Sin comparar con la hora oficial" }
+    elseif ("$(w32tm.exe /stripchart /computer:time.windows.com /samples:1 /dataonly 2>&1)" -match '([+-]\d+[.,]\d+)s') { "$h. Diferencia con la hora oficial: $($Matches[1]) s" }
+    else { "$h. No se pudo comparar con la hora oficial" }
+}
+$disco = @(Leer-Csv '03-Equipo\discos-fisicos.csv' | ForEach-Object { "$($_.MediaType) $($_.FriendlyName) $($_.GB) GB, estado $($_.HealthStatus)" }) + @(Leer-Csv '03-Equipo\volumenes.csv' | ForEach-Object { "$($_.DeviceID) $($_.LibreGB) GB libres de $($_.TotalGB)" })
+Dato 'Marca, modelo y número de serie' "$($ficha.Fabricante) $($ficha.Modelo), serie $($ficha.NumeroSerie)" 'Hardware'
+Dato 'Procesador y uso' "$($ficha.Procesador), $($ficha.UsoCPU_Porc) %" 'Hardware', 'Uso de procesador, RAM y disco (10 s)'
+Dato 'RAM total y uso' "$($ficha.RAM_GB) GB, $($ficha.UsoRAM_Porc) % en uso" 'Hardware', 'Uso de procesador, RAM y disco (10 s)'
+Dato 'Disco: capacidad, espacio libre y salud' ($disco -join '; ') 'Discos'
+Dato 'Edición, versión y compilación de Windows' "$($ficha.SistemaOperativo) $($ficha.Version), compilación $($ficha.Build)" 'Sistema operativo y soporte'
+Dato 'Versión de Windows con soporte' "Fin de soporte: $($ficha.FinSoporte)" 'Sistema operativo y soporte'
+Dato 'Último reinicio' $ficha.UltimoInicio 'Sistema operativo y soporte'
+Dato 'Hora y zona horaria' $ficha.Hora 'Hora y zona horaria'
 Guardar-Csv 'ficha-tecnica' ([pscustomobject]$ficha)
 Guardar-Json (Join-Path $Carpeta '_datos\ficha.json') ([pscustomobject](& { $h = [ordered]@{}; foreach ($k in $ficha.Keys) { $h[$k] = "$($ficha[$k])" }; $h }))
 Terminar-Paso

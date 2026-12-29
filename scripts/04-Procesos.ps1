@@ -62,8 +62,17 @@ Guardar-Csv 'conexiones' (@(
     $tcp | ForEach-Object { $q = $porPid[[int]$_.OwningProcess]; [pscustomobject]@{ Protocolo = 'TCP'; Local = "$($_.LocalAddress):$($_.LocalPort)"; Remoto = "$($_.RemoteAddress):$($_.RemotePort)"; Estado = $_.State; PID = $_.OwningProcess; Proceso = $q.Nombre; Usuario = $q.Usuario; Ruta = $q.Ruta; Firma = $q.Firma } }
     $udp | ForEach-Object { $q = $porPid[[int]$_.OwningProcess]; [pscustomobject]@{ Protocolo = 'UDP'; Local = "$($_.LocalAddress):$($_.LocalPort)"; Remoto = ''; Estado = ''; PID = $_.OwningProcess; Proceso = $q.Nombre; Usuario = $q.Usuario; Ruta = $q.Ruta; Firma = $q.Firma } }
 ))
-foreach ($g in $tcp | Where-Object { "$($_.State)" -eq 'Established' -and $_.RemoteAddress -notmatch '^(127\.|::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80|fd)' } | Group-Object OwningProcess) {
+foreach ($g in $tcp | Where-Object { "$($_.State)" -eq 'Established' -and -not (Es-IpInterna $_.RemoteAddress) } | Group-Object OwningProcess) {
     $q = $porPid[[int]$g.Name]
     if ($q -and (Firma-Mala $q.Firma)) { Nuevo-Hallazgo Alta 'Programa sin firma válida conectado a Internet' "$($q.Nombre) $($q.Ruta) -> $(($g.Group.RemoteAddress | Sort-Object -Unique) -join ', ')" 'Identificar el programa y su destino; bloquearlo si no se reconoce.' }
 }
+$mal = @($procesos | Where-Object { Firma-Mala $_.Firma }); $temp = @($procesos | Where-Object { $_.Ruta -match '(?i)\\(Temp|AppData|Downloads|Descargas)\\' })
+$auto = @($servicios | Where-Object { $_.Inicio -eq 'Auto' -and $_.Firmante -notlike 'Microsoft*' })
+$fuera = @($tcp | Where-Object { "$($_.State)" -eq 'Established' -and -not (Es-IpInterna $_.RemoteAddress) })
+Dato 'Script ejecutado sin reiniciar' (Fecha (Get-Date))
+Dato 'Procesos sin firma válida' "$($mal.Count): $(Resumir $mal.Nombre)" 'Procesos'
+Dato 'Procesos en Temp, AppData o Descargas' "$($temp.Count): $(Resumir $temp.Nombre)" 'Procesos'
+Dato 'Servicios de terceros con inicio automático' "$($auto.Count): $(Resumir $auto.Nombre)" 'Servicios'
+Dato 'Conexiones a direcciones externas' "$($fuera.Count), de: $(Resumir ($fuera | ForEach-Object { $porPid[[int]$_.OwningProcess].Nombre }))" 'Conexiones TCP', 'Procesos'
+Dato 'Puertos en escucha' ((@($tcp | Where-Object { "$($_.State)" -eq 'Listen' -and $_.LocalPort -lt 49152 }).LocalPort | Sort-Object -Unique) -join ', ') 'Conexiones TCP'
 Terminar-Paso

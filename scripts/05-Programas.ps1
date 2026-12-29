@@ -1,5 +1,5 @@
 ﻿# Paso 5: programas, archivos riesgosos, antivirus y actualizaciones.
-param([Parameter(Mandatory)][string]$Carpeta, [switch]$SinInternet)
+param([Parameter(Mandatory)][string]$Carpeta, [switch]$SinInternet, [int]$MaxMinutos = 5)
 . (Join-Path $PSScriptRoot '..\lib\Comun.ps1')
 Iniciar-Paso $Carpeta 5 'Programas'
 
@@ -39,7 +39,7 @@ Intentar 'Actualizaciones instaladas' {
     $h = @(Get-HotFix -ErrorAction Stop | Select-Object HotFixID, Description, InstalledOn)
     Guardar-Csv 'windows-instaladas' $h
     $u = $h | Where-Object InstalledOn | Sort-Object InstalledOn | Select-Object -Last 1
-    if ($u -and ((Get-Date) - $u.InstalledOn).TotalDays -gt 60) { Nuevo-Hallazgo Alta 'Windows sin actualizaciones recientes' "Última: $($u.HotFixID) $($u.InstalledOn.ToString('yyyy-MM-dd'))" 'Revisar Windows Update e instalar lo pendiente.' }
+    if ($u -and ((Get-Date) - $u.InstalledOn).TotalDays -gt 60) { Nuevo-Hallazgo Alta 'Windows sin actualizaciones recientes' "Última: $($u.HotFixID) $(Fecha $u.InstalledOn 'dd/MM/yyyy')" 'Revisar Windows Update e instalar lo pendiente.' }
 }
 
 $otro = $false
@@ -73,32 +73,47 @@ Intentar 'Firewall' {
     if ($n) { Nuevo-Hallazgo Alta 'Firewall de Windows desactivado' ($n.Name -join ', ') 'Activarlo en todos los perfiles, salvo que otro firewall lo reemplace.' }
 }
 
+$script:Corte = ''
 $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
     $ejec = '.exe', '.scr', '.com', '.pif', '.hta', '.vbs', '.vbe', '.jse', '.wsf', '.msi'
     $extra = '.js', '.bat', '.cmd', '.ps1', '.jar', '.iso', '.img', '.vhd', '.vhdx', '.docm', '.xlsm', '.xlam', '.pptm', '.reg'
-    $lugares = @()
-    foreach ($p in Obtener-Perfiles) {
-        foreach ($s in 'Desktop', 'Downloads', 'Documents') { $lugares += , @("$($p.Ruta)\$s", $true) }
-        Get-ChildItem $p.Ruta -Directory -Filter 'OneDrive*' -Force -ErrorAction SilentlyContinue | ForEach-Object { $lugares += , @($_.FullName, $true) }
-        $lugares += , @("$($p.Ruta)\AppData", $false)
+    # Primero lo más expuesto, empezando por el perfil usado más recientemente: si se corta por tiempo, lo importante ya se revisó.
+    $lugares = New-Object System.Collections.ArrayList
+    function Lugar($Ruta, $Personal, $Omitir = '') { [void]$lugares.Add([pscustomobject]@{ Ruta = $Ruta; Personal = $Personal; Omitir = $Omitir }) }
+    $perf = @(Obtener-Perfiles | Sort-Object UltimoUso -Descending)
+    foreach ($p in $perf) {
+        foreach ($s in 'Desktop', 'Downloads') { Lugar "$($p.Ruta)\$s" $true }
+        Get-ChildItem $p.Ruta -Directory -Filter 'OneDrive*' -Force -ErrorAction SilentlyContinue | ForEach-Object { Lugar $_.FullName $true }
+        Lugar "$($p.Ruta)\Documents" $true
+        Lugar "$($p.Ruta)\AppData\Local\Temp" $false
     }
-    $lugares += , @("$env:PUBLIC", $true); $lugares += , @("$env:ProgramData", $false); $lugares += , @("$env:SystemRoot\Temp", $true)
+    Lugar $env:PUBLIC $true
+    foreach ($p in $perf) { Lugar "$($p.Ruta)\AppData" $false "$($p.Ruta)\AppData\Local\Temp\" }
+    Lugar $env:ProgramData $false; Lugar "$env:SystemRoot\Temp" $true
     # Resto de las unidades fijas, sin Windows ni Archivos de programa (los cubren los pasos 4, 5 y 8).
-    foreach ($u in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop) {
+    $usb = (Get-Config).Pendrive
+    foreach ($u in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | Where-Object { -not $usb -or $_.VolumeName -ne $usb }) {
         Get-ChildItem -LiteralPath "$($u.DeviceID)\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            $_.Name -notmatch '^(?i)(Windows(\.old)?|Program Files( \(x86\))?|ProgramData|Users|\$.*|System Volume Information|Recovery|MSOCache)$' } | ForEach-Object { $lugares += , @($_.FullName, $true) }
+            $_.Name -notmatch '^(?i)(Windows(\.old)?|Program Files( \(x86\))?|ProgramData|Users|\$.*|System Volume Information|Recovery|MSOCache)$' } | ForEach-Object { Lugar $_.FullName $true }
     }
     $i = 0; $script:Vistos = 0; $script:Marcados = 0
-    foreach ($l in $lugares) {
+    :busca foreach ($l in $lugares) {
         $i++
-        if (-not (Test-Path -LiteralPath $l[0])) { continue }
-        Get-ChildItem -LiteralPath $l[0] -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git)\\' } | ForEach-Object {
-            $x = $_.Extension.ToLower(); $m = @(); $pers = $l[1]
+        if (-not (Test-Path -LiteralPath $l.Ruta)) { continue }
+        Get-ChildItem -LiteralPath $l.Ruta -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git)\\' } | ForEach-Object {
+            if ($MaxMinutos -gt 0 -and $script:RelojControl.Elapsed.TotalMinutes -ge $MaxMinutos) {
+                $falta = @($lugares | Select-Object -Skip $i | Where-Object { Test-Path -LiteralPath $_.Ruta } | ForEach-Object Ruta)
+                $script:Corte = "Se cortó a los $MaxMinutos minutos en $($l.Ruta), con $($script:Vistos) archivos revisados. Sin revisar: $(Resumir $falta 'el resto de esa carpeta'). Para revisar todo: -BusquedaCompleta"
+                break busca
+            }
+            if ($l.Omitir -and $_.FullName.StartsWith($l.Omitir, [StringComparison]::OrdinalIgnoreCase)) { return }
+            $x = $_.Extension.ToLower(); $m = @(); $pers = $l.Personal
             $script:Vistos++
             if ($script:Vistos % 100 -eq 0 -or $x -in $ejec) { Avance "Carpeta $i de $($lugares.Count) | $($script:Vistos) archivos revisados | $($script:Marcados) para revisar" $_.FullName (100 * ($i - 1) / $lugares.Count) }
             if ($_.Name -match '(?i)\.(pdf|docx?|xlsx?|jpe?g|png|txt|mp4|zip)\s*\.(exe|scr|com|pif|js|vbs|hta|bat|cmd|lnk)$') { $m += 'doble extensión' }
             if ($_.Name -match $PatronPirateria -and ($pers -or $x -in $ejec)) { $m += 'posible pirata/activador' }
             if ($pers -and $_.Name -match '(?i)contrase.a|passwords?|passwd|(^|[ _-])claves?([ _.-]|$)|credenciales' -and $x -in '.txt', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.pdf', '.rtf', '.odt') { $m += 'posible archivo con claves (no se abrió)' }
+            if ($x -eq '.exe' -and $_.Name -match $PatronRemoto) { $m += 'herramienta de acceso remoto' }
             $firma = ''
             if ($x -in $ejec) {
                 $firma = (Obtener-Firma $_.FullName).Estado
@@ -115,9 +130,25 @@ $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
         }
     }
 })
+if ($script:Corte) { Sin-Verificar 'Búsqueda de archivos incompleta' $script:Corte }
 Guardar-Csv 'archivos-para-revisar' $archivos
 $n = @($archivos | Where-Object Motivo -match 'doble'); if ($n) { Nuevo-Hallazgo Alta 'Archivos con doble extensión' "$($n.Count): $(($n.Ruta | Select-Object -First 5) -join ', ')" 'No abrirlos; analizarlos y eliminarlos.' }
 $n = @($archivos | Where-Object Motivo -match 'pirata'); if ($n) { Nuevo-Hallazgo Alta 'Posibles activadores o software pirata' "$($n.Count): $(($n.Ruta | Select-Object -First 5) -join ', ')" 'Eliminar, analizar el equipo y regularizar licencias.' }
 $n = @($archivos | Where-Object Motivo -match 'claves'); if ($n) { Nuevo-Hallazgo Alta 'Posibles archivos con contraseñas' "$($n.Count): $(($n.Ruta | Select-Object -First 5) -join ', ')" 'Pasar las claves a un gestor de contraseñas y borrar los archivos.' }
 $n = @($archivos | Where-Object Motivo -match 'ejecutable'); if ($n) { Nuevo-Hallazgo Media 'Ejecutables sin firma válida en carpetas de usuario' "$($n.Count) (ver archivos-para-revisar.csv)" 'Identificar cada programa y eliminar los desconocidos.' }
+
+$viejos = @($script:Hallazgos | Where-Object Titulo -eq 'Programa sin soporte del fabricante')
+$desact = @($script:Hallazgos | Where-Object Titulo -eq 'Programas desactualizados')
+$def = Leer-Csv '05-Programas\defender.csv' | Select-Object -First 1
+$pend = @(Leer-Csv '05-Programas\windows-pendientes.csv'); $inst = @(Leer-Csv '05-Programas\windows-instaladas.csv')
+$activos = @($av | Where-Object Activo)
+Dato 'Programas instalados' "$($prog.Count) (ver programas.csv)" 'Programas instalados'
+Dato 'Programas desactualizados' $(if ($desact) { $desact[0].Detalle } else { 'Ninguno según winget' }) 'Programas desactualizados (winget)', 'Programas y Windows desactualizados'
+Dato 'Programas sin soporte del fabricante' (Resumir $viejos.Detalle 'Ninguno de los conocidos') 'Programas instalados'
+Dato 'Archivos riesgosos encontrados' "$($archivos.Count)$(if ($script:Corte) { ' (búsqueda incompleta)' }) (ver archivos-para-revisar.csv)" 'Archivos riesgosos (puede tardar)'
+Dato 'Antivirus activo' (Resumir $activos.Nombre) 'Antivirus registrados'
+Dato 'Firmas del antivirus al día' $(if (-not $activos) { 'Sin antivirus activo' } elseif ($activos | Where-Object { -not $_.FirmasAlDia }) { 'No' } else { 'Sí' }) 'Antivirus registrados'
+Dato 'Exclusiones del antivirus' (Resumir (Leer-Csv '05-Programas\defender-exclusiones.csv').Valor) 'Exclusiones de Defender'
+Dato 'Último análisis completo' $(if ($otro) { "Consultar en $(Resumir $activos.Nombre)" } elseif ($def.FullScanEndTime) { $def.FullScanEndTime } else { 'Sin registro de un análisis completo' }) 'Estado de Microsoft Defender'
+Dato 'Actualizaciones de Windows' "$($pend.Count) pendientes (ver windows-pendientes.csv); $($inst.Count) instaladas" 'Actualizaciones de Windows pendientes', 'Programas y Windows desactualizados', 'Actualizaciones instaladas'
 Terminar-Paso

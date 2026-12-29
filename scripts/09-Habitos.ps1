@@ -39,12 +39,55 @@ Intentar 'Bloqueo de pantalla' {
         if (-not $prot -and -not ($m -gt 0 -and $m -le 900)) { Habito Baja 'Sin bloqueo automático configurado' $p.Usuario 'Bloquear la pantalla tras 10 a 15 minutos y usar Win+L al levantarse.' }
     }
 }
-Intentar 'Licencia de Windows' {
-    $l = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction Stop | Select-Object -First 1
-    if (-not $l -or $l.LicenseStatus -ne 1) { Habito Media 'Windows sin activar' "Estado $($l.LicenseStatus)" 'Regularizar la licencia.' }
-    $k = "$($l.KeyManagementServiceMachine) $((Get-CimInstance SoftwareLicensingService).KeyManagementServiceMachine)".Trim()
-    if ($k) { Habito Media 'Windows activado con servidor KMS' $k 'Confirmar que el servidor sea de la empresa; si no, es una activación pirata.' }
+Intentar 'Licencias de Windows y Office' {
+    Avance 'Consultando licencias (puede tardar un minuto)'
+    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter 'PartialProductKey IS NOT NULL' -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{ Producto = $_.Name; Tipo = $_.Description; Activado = ($_.LicenseStatus -eq 1); Servidor = "$($_.KeyManagementServiceMachine) $($_.DiscoveredKeyManagementServiceMachineName)".Trim(); EsWindows = ($_.ApplicationID -eq '55c92734-d682-4d71-983e-d6ec3f16059f') } })
+    $gen = "$((Get-CimInstance SoftwareLicensingService -ErrorAction Stop).KeyManagementServiceMachine)"
+    Guardar-Csv 'licencias' $lic
+    if (-not ($lic | Where-Object { $_.EsWindows -and $_.Activado })) { Habito Media 'Windows sin activar' $env:COMPUTERNAME 'Regularizar la licencia.' }
+    foreach ($l in $lic | Where-Object { $_.Tipo -match 'KMSCLIENT' -and ($_.Activado -or $_.Servidor) }) {
+        $k = "$($l.Servidor) $gen".Trim(); $n = if ($l.EsWindows) { 'Windows' } else { 'Office' }
+        if ($k -match '(^|\s)(127\.|0\.0\.0\.0|localhost)') { Habito Alta "$n activado con un activador" "$($l.Producto): servidor $k" 'El servidor es la propia PC, señal de activación pirata. Comprar la licencia y analizar el equipo.' }
+        else { Habito Media "$n activado con servidor KMS" "$($l.Producto): $(if ($k) { $k } else { 'servidor no informado' })" 'Confirmar que el servidor sea de la empresa; si no, es una activación pirata.' }
+    }
 }
+Intentar 'Rastros de activadores' {
+    $r = @(Get-Item "$env:SystemRoot\AutoKMS", "$env:SystemRoot\KMSAuto*", "$env:ProgramData\KMSAuto*", "$env:ProgramFiles\KMSpico*", "${env:ProgramFiles(x86)}\KMSpico*" -Force -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    $r += Leer-Csv '04-Procesos\servicios.csv' | Where-Object { "$($_.Nombre) $($_.Descripcion) $($_.Archivo)" -match $PatronPirateria } | ForEach-Object { "servicio $($_.Nombre)" }
+    $r += Leer-Csv '08-Infostealers\persistencia.csv' | Where-Object { "$($_.Nombre) $($_.Comando)" -match $PatronPirateria } | ForEach-Object { "inicio automático $($_.Nombre)" }
+    if ($r) { Habito Alta 'Rastros de un activador pirata' (Resumir $r) 'Quitarlo, analizar el equipo y comprar la licencia.' }
+}
+$usb = @(Intentar 'Memorias y discos USB conectados' {
+    foreach ($k in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\USBSTOR\*' -ErrorAction SilentlyContinue) {
+        $id = $k.Name -replace '^.*?\\Enum\\', ''
+        [pscustomobject]@{ Dispositivo = $k.GetValue('FriendlyName'); PrimeraVez = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_FirstInstallDate' -ErrorAction SilentlyContinue).Data; UltimaVez = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_LastArrivalDate' -ErrorAction SilentlyContinue).Data; Id = $id }
+    }
+})
+Guardar-Csv 'usb' $usb
+if ($usb) { Habito Info 'Se usaron memorias o discos USB' "$($usb.Count): $(Resumir $usb.Dispositivo)" 'Confirmar de quién son; no conectar memorias ajenas.' }
 Intentar 'SMB versión 1' { if ((Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol) { Habito Alta 'SMBv1 habilitado' $env:COMPUTERNAME 'Desactivar SMBv1.' } }
 Guardar-Csv 'habitos' $lista
+
+# Resultado de un paso anterior: si el paso o el control no se completó, no se afirma nada.
+function Segun([int]$Num, [string]$Titulo, [string[]]$Depende) {
+    $j = Leer-Json (Join-Path $Carpeta ('_datos\paso{0:00}.json' -f $Num))
+    if (-not $j -or ($j.NoVerificado | Where-Object Control -in $Depende)) { return 'No se pudo verificar' }
+    $x = @($j.Hallazgos | Where-Object Titulo -match $Titulo)
+    if ($x) { "Sí: $(Resumir $x.Detalle '' 3)" } else { 'No se detectó' }
+}
+function EnLista([string]$Titulo) { $x = @($lista | Where-Object Practica -match $Titulo); if ($x) { "Sí: $(Resumir $x.Evidencia '' 5)" } else { 'No se detectó' } }
+$arch = Segun 5 'pirata|activador' 'Archivos riesgosos (puede tardar)'
+$corte = [bool]((Leer-Json (Join-Path $Carpeta '_datos\paso05.json')).NoVerificado | Where-Object Control -eq 'Búsqueda de archivos incompleta')
+$claves = Segun 5 'archivos con contraseñas' 'Archivos riesgosos (puede tardar)'
+Dato 'Software pirata o activadores' "Programas y archivos: $arch$(if ($corte) { ' (búsqueda incompleta)' }). Licencias y rastros: $(EnLista 'activador|servidor KMS|sin activar')" 'Licencias de Windows y Office', 'Rastros de activadores'
+Dato 'Trabajo diario como administrador' (Segun 2 'cuenta administradora' 'Administradores locales')
+Dato 'Cuentas importantes sin MFA' 'Completar a mano'
+Dato 'Claves guardadas en el navegador' 'Completar a mano'
+Dato 'Claves en archivos, notas o papeles' "En archivos: $claves$(if ($corte) { ' (búsqueda incompleta)' }). Notas y papeles: completar a mano"
+Dato 'Contraseñas repetidas' 'Completar a mano'
+Dato 'Equipo sin bloqueo automático' (EnLista 'Sin bloqueo automático') 'Bloqueo de pantalla'
+Dato 'Actualizaciones postergadas' (Segun 5 'Actualizaciones de Windows pendientes|sin actualizaciones recientes' 'Actualizaciones de Windows pendientes', 'Programas y Windows desactualizados')
+Dato 'Uso personal o prestado del equipo' 'Completar a mano'
+Dato 'Memorias USB ajenas' "$($usb.Count) conectadas alguna vez (ver usb.csv). Confirmar de quién son" 'Memorias y discos USB conectados'
 Terminar-Paso

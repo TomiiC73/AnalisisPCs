@@ -1,6 +1,9 @@
 ﻿# Borra las revisiones cuya fecha acordada ya venció. Pide confirmación por cada una y deja constancia.
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
-param([string]$Origen = (Join-Path $PSScriptRoot 'Resultados'))
+param([string]$Origen)
+. (Join-Path $PSScriptRoot 'lib\Comun.ps1')
+if (-not $Origen) { $Origen = Obtener-CarpetaResultados }
+Write-Host "Carpeta: $Origen"
 foreach ($d in Get-ChildItem -LiteralPath $Origen -Directory -ErrorAction Stop) {
     $f = Join-Path $d.FullName 'revision.json'
     if (-not (Test-Path -LiteralPath $f)) { $f = Join-Path $d.FullName 'consentimiento.json' } # revisiones de versiones anteriores

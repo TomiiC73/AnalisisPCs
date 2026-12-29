@@ -21,8 +21,33 @@ $cob = @(foreach ($l in $logs) {
 })
 Guardar-Csv 'cobertura' $cob
 $s = $cob | Where-Object Registro -eq 'Security'
-if ($s -and -not $s.CubrePeriodo) { Nuevo-Hallazgo Media "El registro de seguridad no cubre $Dias días" "Evento más antiguo: $($s.EventoMasAntiguo)" 'Aumentar el tamaño del registro Security (por ejemplo, a 1 GB).' }
+if ($s -and -not $s.CubrePeriodo) { Nuevo-Hallazgo Media "El registro de seguridad no cubre $Dias días" "Evento más antiguo: $(Fecha $s.EventoMasAntiguo)" 'Aumentar el tamaño del registro Security (por ejemplo, a 1 GB).' }
 
+# Con la auditoría apagada, "0 eventos" no significa que no haya pasado nada.
+$apagada = @{}
+Intentar 'Qué eventos registra Windows' {
+    $f = Join-Path $crudo 'politica-de-auditoria.csv'
+    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f }
+    $sal = auditpol.exe /backup "/file:$f" 2>&1
+    if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $f)) { throw "auditpol: $sal" }
+    # Por GUID y valor numérico, que no cambian con el idioma: 1 = éxitos, 2 = fallos, 3 = ambos.
+    $val = @{}; foreach ($l in Get-Content -LiteralPath $f) { if ($l -match '\{([0-9A-Fa-f-]{36})\}.*,(\d+)\s*$') { $val[$Matches[1].ToUpper()] = [int]$Matches[2] } }
+    if (-not $val.Count) { throw 'No se pudo interpretar la política de auditoría' }
+    $q = @(foreach ($x in @(
+        @('0CCE9215-69AE-11D9-BED3-505054503030', 'Inicios de sesión correctos', 1, @(4624)), @('0CCE9215-69AE-11D9-BED3-505054503030', 'Inicios de sesión fallidos', 2, @(4625)),
+        @('0CCE9235-69AE-11D9-BED3-505054503030', 'Cambios en cuentas', 1, @(4720, 4724, 4726, 4740)), @('0CCE9237-69AE-11D9-BED3-505054503030', 'Cambios en grupos', 1, @(4732)),
+        @('0CCE9227-69AE-11D9-BED3-505054503030', 'Tareas programadas creadas', 1, @(4698)))) {
+        $on = [bool]([int]$val[$x[0]] -band $x[2])
+        if (-not $on) { foreach ($e in $x[3]) { $apagada[[int]$e] = $true } }
+        [pscustomobject]@{ Suceso = $x[1]; Registra = $(if ($on) { 'Sí' } else { 'No' }); Eventos = $x[3] -join ', ' }
+    })
+    Guardar-Csv 'que-registra-windows' $q
+    $no = @($q | Where-Object Registra -eq 'No')
+    if ($no) {
+        Sin-Verificar 'Eventos que Windows no registra' "Auditoría desactivada: $($no.Suceso -join ', ')"
+        Nuevo-Hallazgo Baja 'Windows no registra algunos eventos de seguridad' ($no.Suceso -join ', ') 'Activar esas categorías en la directiva de auditoría avanzada.'
+    }
+}
 Intentar 'Exportación de claves del Registro' {
     # No se exportan Winlogon, RunMRU, PuTTY ni WinSCP completos porque pueden contener contraseñas.
     $k = [ordered]@{
@@ -62,11 +87,16 @@ $imp = @(foreach ($g in $def | Group-Object { $_[0] }) {
         $nom = @{}; foreach ($x in $g.Group) { $nom[[int]$x[1]] = $x[2] }
         Leer-Eventos @{ LogName = $g.Name; Id = [int[]]@($nom.Keys); StartTime = $desde } | Where-Object { $_.Id -ne 1001 -or $_.ProviderName -match 'WER|BugCheck' } | ForEach-Object {
             $d = Datos-Evento $_
-            [pscustomobject]@{ Fecha = $_.TimeCreated; Id = $_.Id; Suceso = $nom[[int]$_.Id]; Usuario = $d.TargetUserName; Origen = $d.IpAddress; Detalle = Ocultar-Secretos ((("$($_.Message)" -replace '\s+', ' ')).PadRight(400).Substring(0, 400).Trim()) } }
+            [pscustomobject]@{ Fecha = $_.TimeCreated; Id = $_.Id; Suceso = $nom[[int]$_.Id]; Usuario = $d.TargetUserName; Origen = $d.IpAddress; TipoIngreso = $d.LogonType; Detalle = Ocultar-Secretos ((("$($_.Message)" -replace '\s+', ' ')).PadRight(400).Substring(0, 400).Trim()) } }
     }
 })
 Guardar-Csv 'eventos-importantes' $imp
 Guardar-Csv 'resumen-eventos' ($imp | Group-Object Id, Suceso | ForEach-Object { [pscustomobject]@{ Id = $_.Group[0].Id; Suceso = $_.Group[0].Suceso; Cantidad = $_.Count; Primero = ($_.Group.Fecha | Measure-Object -Minimum).Minimum; Ultimo = ($_.Group.Fecha | Measure-Object -Maximum).Maximum } } | Sort-Object Cantidad -Descending)
+$tipos = @{ '2' = 'Local'; '3' = 'Red'; '4' = 'Tarea'; '5' = 'Servicio'; '7' = 'Desbloqueo'; '8' = 'Red (clave sin cifrar)'; '10' = 'Escritorio remoto' }
+$fal = @($imp | Where-Object Id -eq 4625 | Group-Object Usuario, Origen, TipoIngreso | Sort-Object Count -Descending | ForEach-Object {
+    [pscustomobject]@{ Usuario = $_.Group[0].Usuario; Origen = $_.Group[0].Origen; Tipo = $(if ($tipos["$($_.Group[0].TipoIngreso)"]) { $tipos["$($_.Group[0].TipoIngreso)"] } else { $_.Group[0].TipoIngreso }); Cantidad = $_.Count; Primero = ($_.Group.Fecha | Sort-Object)[0]; Ultimo = ($_.Group.Fecha | Sort-Object)[-1] } })
+Guardar-Csv 'ingresos-fallidos' $fal
+$x = @($fal | Where-Object { -not (Es-IpInterna $_.Origen) }); if ($x) { Nuevo-Hallazgo Alta 'Intentos de ingreso desde Internet' (Resumir ($x | ForEach-Object { "$($_.Origen) como $($_.Usuario) ($($_.Cantidad))" })) 'El equipo está expuesto: cerrar el puerto en el router y entrar solo por VPN.' }
 $c = @{}; foreach ($x in $imp) { $c[[int]$x.Id] = 1 + [int]$c[[int]$x.Id] }
 if ($c[1102] -or $c[104]) { Nuevo-Hallazgo Alta 'Se borraron registros de eventos' "$([int]$c[1102] + [int]$c[104]) veces" 'Averiguar quién y por qué: puede ser un intento de ocultar actividad.' }
 if ($c[4625] -ge 20) { Nuevo-Hallazgo Media 'Muchos inicios de sesión fallidos' "$($c[4625]) en $Dias días" 'Revisar origen y cuentas; limitar el acceso remoto.' }
@@ -82,5 +112,13 @@ Intentar 'Archivo único con todos los registros' {
     if (Test-Path $zip) { Remove-Item -LiteralPath $zip }
     [IO.Compression.ZipFile]::CreateFromDirectory($crudo, $zip)
     Remove-Item -LiteralPath $crudo -Recurse
+}
+
+Dato 'Eventos exportados' "$(@($cob | Where-Object { $_ }).Count) de $($logs.Count) registros, en registros-$env:COMPUTERNAME.zip" 'Archivo único con todos los registros'
+Dato 'Período real cubierto' (@($cob | Where-Object { $_.Registro -in 'Security', 'System' } | ForEach-Object { "$($_.Registro): desde $(Fecha $_.EventoMasAntiguo 'dd/MM/yyyy')" }) -join '; ') 'Copia de Security', 'Copia de System'
+Dato 'Claves del Registro exportadas' 'Sí, en el mismo archivo' 'Exportación de claves del Registro', 'Archivo único con todos los registros'
+foreach ($x in $def) {
+    $n = [int]$c[[int]$x[1]]; $e = @($imp | Where-Object Id -eq $x[1] | Sort-Object Fecha)
+    Dato "$($x[2]) ($($x[1]))" $(if ($n) { "$n, el último el $(Fecha $e[-1].Fecha)" } elseif ($apagada[[int]$x[1]]) { 'Windows no lo registra' } else { '0' }) "Eventos importantes de $($x[0])"
 }
 Terminar-Paso

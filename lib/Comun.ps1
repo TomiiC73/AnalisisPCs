@@ -3,22 +3,40 @@ Set-StrictMode -Off
 $ErrorActionPreference = 'Continue'
 $script:Hallazgos = New-Object System.Collections.ArrayList
 $script:NoVerificado = New-Object System.Collections.ArrayList
+$script:Datos = New-Object System.Collections.ArrayList
 $script:CacheFirma = @{}
 $script:RaizProyecto = Split-Path $PSScriptRoot -Parent
 
 $PatronComandoSospechoso = '(?i)\bmshta\b|(powershell|pwsh|cmd|msiexec|curl|bitsadmin|certutil|wscript|cscript|rundll32|regsvr32)(\.exe)?\b.*(https?:|\\\\\d|\s-e(nc|ncodedcommand|c)?\s|\bhidden\b|frombase64|downloadstring|invoke-expression|\biex\b)|\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b.*\|\s*(iex|invoke-expression)'
 $PatronPirateria = '(?i)(^|[^a-z])(crack(ed)?|keygen|kmspico|kmsauto|kms[ _-]?tools?|activador|re-?loader|autokms|aact|hwidgen)([^a-z]|$)'
-$PatronRemoto = '(?i)anydesk|teamviewer|rustdesk|ultraviewer|screenconnect|connectwise|logmein|gotoassist|gotomypc|splashtop|ammyy|supremo|remoteutilities|remote utilities|radmin|tightvnc|ultravnc|realvnc|vncserver|winvnc|dwagent|dwservice|chrome ?remote ?desktop|remoting_host|atera|meshagent|mesh agent|netsupport|aeroadmin|parsec|zohoassist|zoho assist|hoptodesk'
+$PatronRemoto = '(?i)anydesk|teamviewer|rustdesk|ultraviewer|screenconnect|connectwise|logmein|gotoassist|gotomypc|splashtop|ammyy|supremo|remoteutilities|remote utilities|radmin|tightvnc|ultravnc|realvnc|vncserver|winvnc|dwagent|dwservice|chrome ?remote ?desktop|remoting_host|chromoting|\batera|meshagent|mesh agent|netsupport|aeroadmin|parsec|zohoassist|zoho assist|hoptodesk|ngrok|cloudflared|action1|simplehelp|litemanager|anyviewer|iperius ?remote|rutserv|tailscale|zerotier'
+
+# Texto de scripts que conviene mirar.
+$PatronPowerShell = '(?i)-e(nc|ncodedcommand|c)?\s+[A-Za-z0-9+/=]{40,}|frombase64string|downloadstring|downloadfile|invoke-webrequest|\biwr\b|\birm\b|invoke-restmethod|\biex\b|invoke-expression|net\.webclient|start-bitstransfer|\bmshta\b|bitsadmin|certutil.+(-urlcache|-decode)|regsvr32.+(/i:|http)|rundll32.+(javascript|http)|(add|set)-mppreference|-w(indowstyle)?\s+h(idden)?\b'
+# Combinaciones que rara vez usa un programa legítimo: descargar y ejecutar, o código oculto.
+$PatronPowerShellFuerte = '(?i)-e(nc|ncodedcommand|c)?\s+[A-Za-z0-9+/=]{40,}|\bmshta(\.exe)?\s+["'']?https?:|(\biex\b|invoke-expression).*(downloadstring|frombase64string|\biwr\b|\birm\b|invoke-webrequest|invoke-restmethod|net\.webclient)|(downloadstring|frombase64string|\biwr\b|\birm\b|invoke-webrequest|invoke-restmethod|net\.webclient).*(\biex\b|invoke-expression)'
 
 # config.json es opcional: lo que falte usa estos valores.
 function Get-Config {
-    $c = [ordered]@{ Empresa = ''; DiasEventos = 60; DiasRetencionEvidencia = 30; HerramientasRemotasAutorizadas = @(); SistemasEmpresa = @() }
+    $c = [ordered]@{ Empresa = ''; Pendrive = 'PS3'; DiasEventos = 60; DiasRetencionEvidencia = 30; HerramientasRemotasAutorizadas = @(); SistemasEmpresa = @() }
     $f = Join-Path $script:RaizProyecto 'config.json'
     if (Test-Path -LiteralPath $f) {
         $j = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($k in @($c.Keys)) { if ($j.$k) { $c[$k] = $j.$k } }
     }
     [pscustomobject]$c
+}
+
+# Unidad conectada cuyo nombre (etiqueta) es el pedido. Prefiere las extraíbles.
+function Buscar-Pendrive([string]$Nombre) {
+    if (-not $Nombre) { return }
+    Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 OR DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $_.VolumeName -eq $Nombre } | Sort-Object DriveType | Select-Object -First 1
+}
+
+# Los resultados van al pendrive; si no está conectado, a la carpeta del programa.
+function Obtener-CarpetaResultados {
+    $u = Buscar-Pendrive (Get-Config).Pendrive
+    if ($u) { "$($u.DeviceID)\Resultados" } else { Join-Path $script:RaizProyecto 'Resultados' }
 }
 
 function Test-Admin {
@@ -75,7 +93,7 @@ function Terminar-Paso {
     Write-Progress -Id 1 -ParentId 0 -Activity 'Paso' -Completed
     $d = Join-Path $script:Carpeta '_datos'
     New-Item -ItemType Directory -Path $d -Force | Out-Null
-    $o = [pscustomobject]@{ Paso = $script:Paso; Hallazgos = @($script:Hallazgos); NoVerificado = @($script:NoVerificado) }
+    $o = [pscustomobject]@{ Paso = $script:Paso; Hallazgos = @($script:Hallazgos); NoVerificado = @($script:NoVerificado); Datos = @($script:Datos) }
     ConvertTo-Json -InputObject $o -Depth 5 | Out-File (Join-Path $d ('paso{0:00}.json' -f $script:Paso)) -Encoding UTF8
     Write-Host ("Paso {0} listo: {1} hallazgos, {2} controles sin verificar." -f $script:Paso, $script:Hallazgos.Count, $script:NoVerificado.Count) -ForegroundColor Green
 }
@@ -83,6 +101,33 @@ function Terminar-Paso {
 function Nuevo-Hallazgo {
     param([ValidateSet('Critica','Alta','Media','Baja','Info')][string]$Severidad, [string]$Titulo, [string]$Detalle, [string]$Accion)
     [void]$script:Hallazgos.Add([pscustomobject]@{ Paso = $script:Paso; Severidad = $Severidad; Titulo = $Titulo; Detalle = $Detalle; Accion = $Accion })
+}
+
+function Sin-Verificar([string]$Control, [string]$Motivo) { [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = $script:Paso; Control = $Control; Motivo = $Motivo }) }
+
+# Dato para copiar a la planilla. Si falló alguno de los controles de los que depende, no se informa un valor engañoso.
+function Dato([string]$Control, $Valor, [string[]]$Depende = @()) {
+    if (@($script:NoVerificado | Where-Object { $_.Control -in $Depende }).Count) { $Valor = 'No se pudo verificar' }
+    elseif ("$Valor".Trim() -eq '') { $Valor = 'Sin datos' }
+    [void]$script:Datos.Add([pscustomobject]@{ Paso = $script:Paso; Control = $Control; Valor = "$Valor" })
+}
+
+# Une una lista sin repetidos y la corta si es larga.
+function Resumir($Lista, [string]$Vacio = 'Ninguno', [int]$Max = 15) {
+    $x = @($Lista | Where-Object { "$_".Trim() } | ForEach-Object { "$_" } | Sort-Object -Unique)
+    if (-not $x.Count) { return $Vacio }
+    (($x | Select-Object -First $Max) -join ', ') + $(if ($x.Count -gt $Max) { " y $($x.Count - $Max) más" })
+}
+
+# Al insertar una fecha en un texto, PowerShell usa el formato de EE. UU.; acá siempre dd/MM/yyyy.
+function Fecha($d, [string]$Formato = 'dd/MM/yyyy HH:mm') { if ($d -is [datetime]) { $d.ToString($Formato, [Globalization.CultureInfo]::InvariantCulture) } else { "$d" } }
+
+function Es-IpInterna([string]$Ip) { $Ip -match '^(-?$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0$|::$|::1$|fe80:|f[cd][0-9a-f]{2}:|::ffff:(127|10|192\.168)\.)' }
+
+# Lee un CSV de un paso anterior. Sin archivo o sin registros, no devuelve nada.
+function Leer-Csv([string]$Relativo) {
+    $f = Join-Path $script:Carpeta $Relativo
+    if (Test-Path -LiteralPath $f) { Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 }
 }
 
 # Ejecuta un control. Si falla queda como "no verificado": un error nunca se informa como "sin problemas".
@@ -100,7 +145,9 @@ function Intentar([string]$Control, [scriptblock]$Bloque) {
 function Guardar-Csv([string]$Nombre, $Datos) {
     $f = Join-Path $script:Dir "$Nombre.csv"
     $filas = @($Datos | Where-Object { $null -ne $_ })
-    if ($filas.Count) { $filas | Export-Csv $f -NoTypeInformation -Encoding UTF8 -Delimiter ';' }
+    if ($filas.Count) {
+        $filas | ForEach-Object { $o = [ordered]@{}; foreach ($p in $_.PSObject.Properties) { $o[$p.Name] = $(if ($p.Value -is [datetime]) { Fecha $p.Value 'dd/MM/yyyy HH:mm:ss' } else { $p.Value }) }; [pscustomobject]$o } | Export-Csv $f -NoTypeInformation -Encoding UTF8 -Delimiter ';'
+    }
     else { 'Sin registros' | Out-File $f -Encoding UTF8 }
 }
 
@@ -122,9 +169,10 @@ function Es-No([string]$t) { $t -match '^(?i)no?$' }
 # Oculta contraseñas y tokens antes de guardar una línea de comandos.
 function Ocultar-Secretos([string]$t) {
     if (-not $t) { return $t }
-    $t = $t -replace '(?i)((?:password|passwd|pwd|pass|clave|contrase.a|token|secret|api[_-]?key)["'']?\s*[=: ]\s*)("[^"]*"|''[^'']*''|\S+)', '$1***'
+    $t = $t -replace '(?i)((?:password|passwd|pwd|pass|clave|contrase.a|token|secret|api[_-]?key|private[_-]?key|mnemonic|seed)["'']?\s*[=: ]\s*)("[^"]*"|''[^'']*''|\S+)', '$1***'
     $t = $t -replace '(?i)(\s/(?:p|pass|rp):)\S+', '$1***'
     $t = $t -replace '(?i)(://[^/\s:@]+:)[^@\s]+@', '$1***@'
+    $t = $t -replace '(?i)\b(0x)?[0-9a-f]{64}\b', '***'
     $t = $t -replace '(?i)(bearer\s+)\S+', '$1***'
     $t = $t -replace '(?i)(\bnet1?(?:\.exe)?\s+user\s+\S+\s+)(?!/)\S+', '$1***'
     $t = $t -replace '(?i)(/user:\S+\s+)(?!/)\S+', '$1***'
@@ -219,6 +267,8 @@ function Leer-Eventos([hashtable]$Filtro, [int]$Max = 0) {
     try { Get-WinEvent @a | ForEach-Object { Contar-Evento; $_ } }
     catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { throw } }
 }
+
+function Prop-Evento($Evento, [int]$n) { if ($Evento.Properties.Count -gt $n) { "$($Evento.Properties[$n].Value)" } else { '' } }
 
 function Datos-Evento($Evento) {
     $h = @{}

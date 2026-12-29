@@ -22,28 +22,45 @@ if ($sidActivo -and ($admins.SID -contains $sidActivo)) {
     Nuevo-Hallazgo Alta 'Uso diario con cuenta administradora' $activo 'Pasar al usuario a cuenta estándar y crear una cuenta administrativa separada.'
 }
 
+$tipos = @{ '2' = 'Local'; '3' = 'Red'; '7' = 'Desbloqueo'; '10' = 'Escritorio remoto'; '11' = 'Credenciales en caché' }
 $logons = @(Intentar 'Inicios de sesión (evento 4624)' {
     $ms = [int64]$Dias * 86400000
-    $xp = "*[System[EventID=4624 and TimeCreated[timediff(@SystemTime) <= $ms]] and EventData[Data[@Name='LogonType']='2' or Data[@Name='LogonType']='7' or Data[@Name='LogonType']='10' or Data[@Name='LogonType']='11']]"
-    try { $ev = @(Get-WinEvent -LogName Security -FilterXPath $xp -ErrorAction Stop | ForEach-Object { Contar-Evento; $_ }) } catch { if ($_.FullyQualifiedErrorId -match 'NoMatchingEventsFound') { $ev = @() } else { throw } }
-    $tipos = @{ '2' = 'Local'; '7' = 'Desbloqueo'; '10' = 'Escritorio remoto'; '11' = 'Credenciales en caché' }
-    $i = 0
-    foreach ($x in $ev) {
-        $i++; Avance "Analizando evento $i de $($ev.Count)" ' ' (100 * $i / $ev.Count)
-        $d = Datos-Evento $x
-        if ($d.TargetUserSid -match '^S-1-(5-21|12-1)-') {
-            [pscustomobject]@{ Fecha = $x.TimeCreated; Usuario = "$($d.TargetDomainName)\$($d.TargetUserName)"; Tipo = $tipos["$($d.LogonType)"]; Origen = $d.IpAddress }
+    $xp = "*[System[EventID=4624 and TimeCreated[timediff(@SystemTime) <= $ms]] and EventData[Data[@Name='LogonType']='2' or Data[@Name='LogonType']='3' or Data[@Name='LogonType']='7' or Data[@Name='LogonType']='10' or Data[@Name='LogonType']='11']]"
+    try {
+        Get-WinEvent -LogName Security -FilterXPath $xp -ErrorAction Stop | ForEach-Object {
+            Contar-Evento
+            if ((Prop-Evento $_ 4) -match '^S-1-(5-21|12-1)-') { [pscustomobject]@{ Fecha = $_.TimeCreated; Usuario = "$(Prop-Evento $_ 6)\$(Prop-Evento $_ 5)"; Tipo = $tipos[(Prop-Evento $_ 8)]; Origen = (Prop-Evento $_ 18) } }
         }
-    }
+    } catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { throw } }
 })
 Guardar-Csv 'inicios-de-sesion' $logons
-$resumen = @($logons | Group-Object Usuario | ForEach-Object {
-    $f = $_.Group | Sort-Object Fecha
-    [pscustomobject]@{ Usuario = $_.Name; Cantidad = $_.Count; Primero = $f[0].Fecha; Ultimo = $f[-1].Fecha; DiasDistintos = @($_.Group | ForEach-Object { $_.Fecha.Date } | Sort-Object -Unique).Count } })
+$resumen = @($logons | Group-Object Usuario, Tipo, Origen | Sort-Object Count -Descending | ForEach-Object {
+    $f = @($_.Group | Sort-Object Fecha)
+    [pscustomobject]@{ Usuario = $f[0].Usuario; Tipo = $f[0].Tipo; Origen = $f[0].Origen; Cantidad = $f.Count; Primero = $f[0].Fecha; Ultimo = $f[-1].Fecha; DeMadrugada = @($f | Where-Object { $_.Fecha.Hour -lt 6 }).Count } })
 Guardar-Csv 'resumen-inicios' $resumen
-if ($resumen.Count -gt 1) { Nuevo-Hallazgo Info 'Varias cuentas iniciaron sesión en el equipo' ($resumen.Usuario -join ', ') 'Confirmar a quién pertenece cada cuenta.' }
+$quienes = @($resumen.Usuario | Sort-Object -Unique)
+if ($quienes.Count -gt 1) { Nuevo-Hallazgo Info 'Varias cuentas iniciaron sesión en el equipo' ($quienes -join ', ') 'Confirmar a quién pertenece cada cuenta.' }
+$ext = @($resumen | Where-Object { $_.Tipo -in 'Red', 'Escritorio remoto' -and -not (Es-IpInterna $_.Origen) })
+if ($ext) { Nuevo-Hallazgo Alta 'Ingresos desde direcciones de Internet' (Resumir ($ext | ForEach-Object { "$($_.Usuario) desde $($_.Origen) ($($_.Cantidad))" })) 'Confirmar cada origen; si no se reconoce, cambiar las claves y cerrar el acceso desde Internet.' }
+$noche = @($logons | Where-Object { $_.Fecha.Hour -lt 6 })
+if ($noche) { Nuevo-Hallazgo Baja 'Ingresos de madrugada' "$($noche.Count) entre las 0 y las 6 (ver resumen-inicios.csv)" 'Confirmar con la persona si trabajó en ese horario.' }
 
-Intentar 'Unión a dominio o Entra ID' { dsregcmd.exe /status | Out-File (Join-Path $script:Dir 'union-dominio.txt') -Encoding UTF8 }
+$union = Intentar 'Unión a dominio o Entra ID' {
+    $t = @(dsregcmd.exe /status); $t | Out-File (Join-Path $script:Dir 'union-dominio.txt') -Encoding UTF8
+    ($t | Where-Object { $_ -match '^\s*(AzureAdJoined|DomainJoined|WorkplaceJoined|DomainName|TenantName)\s*:' } | ForEach-Object { $_.Trim() -replace '\s+', ' ' }) -join '; '
+}
 Intentar 'Política de contraseñas' { net.exe accounts | Out-File (Join-Path $script:Dir 'politica-contrasenas.txt') -Encoding UTF8 }
+$forma = Intentar 'Forma de acceso' {
+    $g = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI' -ErrorAction Stop).LastLoggedOnProvider)"
+    $n = @{ '{60B78E88-EAD8-445C-9CFD-0B87F74EA6CD}' = 'Contraseña'; '{D6886603-9D2F-4EB2-B667-1971041FA96B}' = 'PIN'; '{BEC09223-B018-416D-A0AC-523971B639F5}' = 'Huella'; '{8AF662BF-65A0-4D0A-A540-A338A999D36F}' = 'Rostro'; '{F8A1793B-7873-4046-B2A7-1F318747F427}' = 'Llave de seguridad' }[$g]
+    if ($n) { $n } else { "Otro proveedor $g" }
+}
 
+$local = $cuentas | Where-Object { "$($_.SID)" -eq $sidActivo } | Select-Object -First 1
+$tipo = if (-not $sidActivo) { 'No se pudo determinar' } elseif ($local) { if ("$($local.PrincipalSource)" -eq 'MicrosoftAccount') { 'Microsoft' } else { 'Local' } } elseif ($sidActivo -like 'S-1-12-1-*') { 'Entra ID' } else { 'Dominio' }
+Dato 'Cuenta con la que trabaja' $activo 'Usuario con sesión abierta'
+Dato 'Tipo de cuenta' "$tipo. $union" 'Cuentas locales', 'Perfiles de usuario'
+Dato 'Permisos de administrador' "$(if ($sidActivo -and ($admins.SID -contains $sidActivo)) { 'Sí' } else { 'No figura en forma directa' }). Administradores: $(Resumir $admins.Miembro)" 'Administradores locales'
+Dato 'Forma de acceso' $forma 'Forma de acceso'
+Dato 'Cuentas compartidas o genéricas' "Cuentas habilitadas: $(Resumir ($cuentas | Where-Object Enabled).Name). Confirmar con la persona" 'Cuentas locales'
 Terminar-Paso

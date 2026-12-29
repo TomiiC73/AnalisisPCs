@@ -26,6 +26,8 @@ $tools = @(Intentar 'Herramientas de acceso remoto' {
     Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { "$($_.Name) $($_.ExecutablePath)" -match $PatronRemoto } | ForEach-Object { [pscustomobject]@{ Herramienta = $_.Name; Visto = 'Proceso activo'; Detalle = $_.ExecutablePath } }
     Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { "$($_.Name) $($_.DisplayName) $($_.PathName)" -match $PatronRemoto } | ForEach-Object { [pscustomobject]@{ Herramienta = $_.DisplayName; Visto = "Servicio $($_.State)/$($_.StartMode)"; Detalle = Ocultar-Secretos $_.PathName } }
     Obtener-Programas | Where-Object { $_.Nombre -match $PatronRemoto } | ForEach-Object { [pscustomobject]@{ Herramienta = $_.Nombre; Visto = 'Instalado'; Detalle = $_.Version } }
+    Leer-Csv '05-Programas\archivos-para-revisar.csv' | Where-Object { $_.Motivo -match 'herramienta de acceso remoto' } | ForEach-Object { [pscustomobject]@{ Herramienta = ($_.Ruta -split '\\')[-1]; Visto = 'Archivo suelto (portable o instalador)'; Detalle = $_.Ruta } }
+    foreach ($p in $perfiles) { foreach ($t in '.cloudflared', '.ngrok2', 'AppData\Local\ngrok') { if (Test-Path -LiteralPath "$($p.Ruta)\$t") { [pscustomobject]@{ Herramienta = "Túnel $($t -replace '^.*[\\.]', '' -replace '\d', '')"; Visto = 'Configuración guardada'; Detalle = "$($p.Ruta)\$t" } } } }
 })
 $aut = @($cfg.HerramientasRemotasAutorizadas | Where-Object { $_ })
 foreach ($t in $tools) {
@@ -36,6 +38,21 @@ Guardar-Csv 'herramientas-remotas' $tools
 $n = @($tools | Where-Object { -not $_.Autorizada })
 if ($n) { Nuevo-Hallazgo Alta 'Acceso remoto no autorizado o sin confirmar' (($n.Herramienta | Sort-Object -Unique) -join ', ') 'Confirmar quién lo instaló; desinstalar lo no autorizado y cambiar las claves.' }
 
+Intentar 'Acceso remoto desatendido' {
+    # Solo se comprueba que exista una clave configurada; no se copia.
+    $x = @()
+    $dirs = @([pscustomobject]@{ U = 'Todos'; R = "$env:ProgramData\AnyDesk" }) + @($perfiles | ForEach-Object { [pscustomobject]@{ U = $_.Usuario; R = "$($_.Ruta)\AppData\Roaming\AnyDesk" } })
+    foreach ($d in $dirs) { foreach ($a in 'service.conf', 'system.conf', 'user.conf') {
+        $f = "$($d.R)\$a"
+        if ((Test-Path -LiteralPath $f) -and (Select-String -LiteralPath $f -Pattern '^ad\.(anynet\.pwd_hash|security\.permission_profiles\._unattended_access\.pwd)\s*=\s*\S' -Quiet -ErrorAction Stop)) { $x += [pscustomobject]@{ Herramienta = 'AnyDesk'; Usuario = $d.U; Lugar = $f } }
+    } }
+    foreach ($k in 'HKLM:\SOFTWARE\TeamViewer', 'HKLM:\SOFTWARE\WOW6432Node\TeamViewer') {
+        $r = Get-Item $k -ErrorAction SilentlyContinue
+        if ($r -and ($r.GetValueNames() -match '^(PermanentPassword|SecurityPasswordAES)$')) { $x += [pscustomobject]@{ Herramienta = 'TeamViewer'; Usuario = 'Todos'; Lugar = $k } }
+    }
+    Guardar-Csv 'acceso-desatendido' $x
+    if ($x) { Nuevo-Hallazgo Alta 'Acceso remoto desatendido con clave fija' (Resumir ($x | ForEach-Object { "$($_.Herramienta) ($($_.Usuario))" })) 'Quien tenga esa clave entra sin que nadie acepte. Quitarla o cambiarla, y permitir solo los identificadores de la empresa.' }
+}
 Intentar 'Conexiones entrantes de AnyDesk y TeamViewer' {
     $r = @()
     $rutas = @("$env:ProgramData\AnyDesk\connection_trace.txt") + @($perfiles | ForEach-Object { "$($_.Ruta)\AppData\Roaming\AnyDesk\connection_trace.txt" })
@@ -52,6 +69,18 @@ Intentar 'Conexiones RDP entrantes' {
     if ($e) { Nuevo-Hallazgo Alta 'Sesiones de Escritorio remoto entrantes' (($e | ForEach-Object { "$($_.Usuario) desde $($_.Origen)" } | Sort-Object -Unique) -join ', ') 'Confirmar que cada origen esté autorizado.' }
 }
 
+# Mira solo el encabezado del archivo, que dice si la llave está cifrada. No guarda nada de su contenido.
+function Estado-Llave($Archivo) {
+    $t = @(Get-Content -LiteralPath $Archivo -TotalCount 2 -ErrorAction Stop)
+    if ($t[0] -match '^PuTTY-User-Key-File') { return $(if ((Get-Content -LiteralPath $Archivo -TotalCount 3)[1..2] -match '^Encryption:\s*none') { 'SIN frase de contraseña' } else { 'protegida' }) }
+    if ($t[0] -notmatch 'BEGIN (.*)PRIVATE KEY') { return }
+    if ($t[0] -match 'ENCRYPTED' -or $t[1] -match 'ENCRYPTED') { return 'protegida' }
+    if ($t[0] -match 'OPENSSH') {
+        $b = [Text.Encoding]::ASCII.GetString([Convert]::FromBase64String("$($t[1])".Substring(0, 40)))
+        if ($b.Substring(19) -notlike 'none*') { return 'protegida' }
+    }
+    'SIN frase de contraseña'
+}
 $sal = @(Intentar 'Destinos de salida (RDP, SSH, VPN, unidades de red)' {
     foreach ($p in $perfiles) {
         $n = $p.Usuario
@@ -65,7 +94,9 @@ $sal = @(Intentar 'Destinos de salida (RDP, SSH, VPN, unidades de red)' {
         }
         $ssh = "$($p.Ruta)\.ssh"
         if (Test-Path -LiteralPath "$ssh\known_hosts") { Get-Content -LiteralPath "$ssh\known_hosts" | Where-Object { $_ -and $_ -notmatch '^#' } | ForEach-Object { ($_ -split '\s')[0] } | Sort-Object -Unique | ForEach-Object { [pscustomobject]@{ Usuario = $n; Tipo = 'SSH (known_hosts)'; Destino = $_; Cuenta = '' } } }
-        if (Test-Path -LiteralPath $ssh) { Get-ChildItem -LiteralPath $ssh -File -Filter 'id_*' -ErrorAction SilentlyContinue | Where-Object Extension -ne '.pub' | ForEach-Object { [pscustomobject]@{ Usuario = $n; Tipo = 'Llave SSH privada (solo nombre)'; Destino = $_.Name; Cuenta = '' } } }
+        if (Test-Path -LiteralPath $ssh) { Get-ChildItem -LiteralPath $ssh -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.pub' -and $_.Length -lt 20KB -and $_.Length -gt 0 -and -not (Es-SoloNube $_) } | ForEach-Object {
+            $e = 'no se pudo leer'; try { $e = Estado-Llave $_.FullName } catch { }
+            if ($e) { [pscustomobject]@{ Usuario = $n; Tipo = "Llave SSH privada, $e"; Destino = $_.Name; Cuenta = '' } } } }
         $pbk = "$($p.Ruta)\AppData\Roaming\Microsoft\Network\Connections\Pbk\rasphone.pbk"
         if (Test-Path -LiteralPath $pbk) { $s = ''; Get-Content -LiteralPath $pbk | ForEach-Object { if ($_ -match '^\[(.+)\]') { $s = $Matches[1] } elseif ($_ -match '^PhoneNumber=(.+)') { [pscustomobject]@{ Usuario = $n; Tipo = "VPN Windows ($s)"; Destino = $Matches[1]; Cuenta = '' } } } }
     }
@@ -74,6 +105,17 @@ $sal = @(Intentar 'Destinos de salida (RDP, SSH, VPN, unidades de red)' {
 })
 Guardar-Csv 'destinos-salida' $sal
 if ($sal) { Nuevo-Hallazgo Info 'Destinos remotos configurados' "$($sal.Count) (ver destinos-salida.csv)" 'Validar con el usuario cuáles corresponden a su trabajo.' }
+$sinFrase = @($sal | Where-Object Tipo -like '*SIN frase*')
+if ($sinFrase) { Nuevo-Hallazgo Alta 'Llave SSH sin frase de contraseña' (Resumir ($sinFrase | ForEach-Object { "$($_.Usuario): $($_.Destino)" })) 'Quien copie el archivo entra a esos servidores. Ponerle una frase con ssh-keygen -p, o crear una llave nueva.' }
+
+$cred = @(Intentar 'Credenciales guardadas en Windows' {
+    # cmdkey solo muestra las de la cuenta que ejecuta: si no es la de la persona, no sirve.
+    $a = Obtener-UsuarioActivo; $sid = ($perfiles | Where-Object Usuario -eq $a | Select-Object -First 1).SID
+    if ($sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw "Se elevó con otra cuenta; ejecutar cmdkey /list en la sesión de $a" }
+    cmdkey.exe /list | ForEach-Object { if ($_ -match '(?i)(?:target|destino)=(.+)$') { $Matches[1].Trim() } } | Where-Object { $_ -notmatch '(?i)^(SSO_POP|virtualapp/|WindowsLive|MicrosoftAccount|MicrosoftOffice\d*_Data:SSPI|OneDrive Cached|Xbl|XboxLive)' } | Sort-Object -Unique | ForEach-Object { [pscustomobject]@{ Destino = Ocultar-Secretos $_ } }
+})
+Guardar-Csv 'credenciales-guardadas' $cred
+$x = @($cred | Where-Object Destino -like 'TERMSRV/*'); if ($x) { Nuevo-Hallazgo Media 'Claves de Escritorio remoto guardadas' (Resumir ($x.Destino -replace '^TERMSRV/', '')) 'Quien use esta sesión entra a esos equipos. Borrarlas del Administrador de credenciales.' }
 
 Intentar 'Servidor SSH y carpetas compartidas' {
     $s = Get-Service sshd -ErrorAction SilentlyContinue
@@ -81,6 +123,16 @@ Intentar 'Servidor SSH y carpetas compartidas' {
     $c = @(Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special } | ForEach-Object { $n = $_; Get-SmbShareAccess $n.Name | ForEach-Object { [pscustomobject]@{ Recurso = $n.Name; Ruta = $n.Path; Cuenta = $_.AccountName; Permiso = $_.AccessRight } } })
     Guardar-Csv 'carpetas-compartidas' $c
     if ($c) { Nuevo-Hallazgo Media 'Carpetas compartidas desde el equipo' (($c.Recurso | Sort-Object -Unique) -join ', ') 'Quitar las que no se usen y limitar los permisos.' }
+}
+
+Intentar 'Reglas de firewall de entrada' {
+    $r = @(Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Action Allow -Enabled True -ErrorAction Stop | Where-Object { -not $_.Group })
+    $app = @{}; Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -ErrorAction Stop | ForEach-Object { $app[$_.InstanceID] = $_.Program }
+    $pto = @{}; Get-NetFirewallPortFilter -PolicyStore ActiveStore -ErrorAction Stop | ForEach-Object { $pto[$_.InstanceID] = $_ }
+    $r = @($r | ForEach-Object { [pscustomobject]@{ Regla = $_.DisplayName; Perfil = "$($_.Profile)"; Programa = $(if ($app.ContainsKey($_.InstanceID)) { $app[$_.InstanceID] } else { 'No identificado' }); Protocolo = $pto[$_.InstanceID].Protocol; Puerto = (@($pto[$_.InstanceID].LocalPort) -join ', ') } } | Sort-Object Regla, Programa, Protocolo, Puerto -Unique)
+    Guardar-Csv 'firewall-entrada' $r
+    $y = @($r | Where-Object { "$($_.Programa)" -in '', 'Any' })
+    if ($y) { Nuevo-Hallazgo Baja 'Puertos abiertos para cualquier programa' (Resumir ($y | ForEach-Object { "$($_.Regla) ($($_.Protocolo) $($_.Puerto))" })) 'Quitar las reglas que nadie reconozca.' }
 }
 
 # Sistemas detectados: se lee el nombre de la cuenta configurada, nunca claves, correos ni historial.
@@ -139,4 +191,13 @@ $matriz = @(foreach ($f in $filas) {
 $sinMfa = @($matriz | Where-Object { $_.MFA -eq 'Sin responder' })
 if ($sinMfa) { [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = 6; Control = 'MFA de los sistemas'; Motivo = "Sin confirmar en $($sinMfa.Count) sistemas (ver matriz-accesos.csv)" }) }
 Guardar-Csv 'matriz-accesos' $matriz
+
+$rdp = Leer-Csv '06-Accesos\rdp.csv' | Select-Object -First 1; $des = @(Leer-Csv '06-Accesos\acceso-desatendido.csv')
+Dato 'RDP entrante' $(if ($rdp.Habilitado -eq 'True') { "Habilitado, puerto $($rdp.Puerto). Permitidos: administradores y $(Resumir $rdp.UsuariosPermitidos 'nadie más')" } else { 'Deshabilitado' }) 'Configuración de Escritorio remoto'
+Dato 'Autenticación a nivel de red (NLA) en RDP' $(if ($rdp.NLA -eq 'True') { 'Activada' } else { 'Desactivada' }) 'Configuración de Escritorio remoto'
+Dato 'AnyDesk, TeamViewer u otros' (Resumir ($tools | ForEach-Object { "$($_.Herramienta) ($($_.Visto))" })) 'Herramientas de acceso remoto'
+Dato 'Acceso remoto desatendido' (Resumir ($des | ForEach-Object { "$($_.Herramienta) con clave ($($_.Usuario))" }) 'No se detectó en AnyDesk ni TeamViewer') 'Acceso remoto desatendido'
+Dato 'VPN configuradas' (Resumir ($sal | Where-Object Tipo -match 'VPN' | ForEach-Object { "$($_.Tipo): $($_.Destino)" })) 'Destinos de salida (RDP, SSH, VPN, unidades de red)'
+Dato 'Destinos RDP guardados' (Resumir ($sal | Where-Object Tipo -eq 'RDP').Destino) 'Destinos de salida (RDP, SSH, VPN, unidades de red)'
+Dato 'Destinos y claves SSH' (Resumir ($sal | Where-Object Tipo -match 'SSH|WinSCP' | ForEach-Object { "$($_.Destino) ($($_.Tipo))" })) 'Destinos de salida (RDP, SSH, VPN, unidades de red)'
 Terminar-Paso
