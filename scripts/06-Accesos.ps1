@@ -82,17 +82,60 @@ Intentar 'Servidor SSH y carpetas compartidas' {
     if ($c) { Nuevo-Hallazgo Media 'Carpetas compartidas desde el equipo' (($c.Recurso | Sort-Object -Unique) -join ', ') 'Quitar las que no se usen y limitar los permisos.' }
 }
 
-if ($int) { Write-Host '  Matriz de accesos: persona, sistema, cuenta y MFA. Nunca anote contraseñas.' -ForegroundColor Yellow }
+# Sistemas detectados: se lee el nombre de la cuenta configurada, nunca claves, correos ni historial.
+$det = New-Object System.Collections.ArrayList
+function Sistema($Tipo, $Nombre, $Cuenta, $Usuario) { if ($Nombre) { [void]$det.Add([pscustomobject]@{ Tipo = $Tipo; Sistema = "$Nombre"; Cuenta = "$Cuenta"; Usuario = $Usuario }) } }
+foreach ($p in $perfiles) {
+    $u = $p.Usuario
+    if ($p.Cargado) {
+        Intentar "Cuentas de Outlook, Office y OneDrive de $u" {
+            $of = "$($p.Registro)\Software\Microsoft\Office\16.0"
+            foreach ($k in Get-ChildItem "$of\Outlook\Profiles\*\9375CFF0413111d3B88A00104B2A6676" -ErrorAction SilentlyContinue) {
+                $v = $k.GetValue('Account Name'); if ($v -and $v -isnot [string]) { $v = [Text.Encoding]::Unicode.GetString([byte[]]$v).Trim([char]0) }
+                if ($v -match '@') { Sistema 'Correo' 'Correo (Outlook)' $v $u }
+            }
+            foreach ($k in Get-ChildItem "$of\Common\Identity\Identities" -ErrorAction SilentlyContinue) { $v = $k.GetValue('EmailAddress'); if ($v) { Sistema 'Nube' 'Microsoft 365 / Office' $v $u } }
+            foreach ($k in Get-ChildItem "$($p.Registro)\Software\Microsoft\OneDrive\Accounts" -ErrorAction SilentlyContinue) { $v = $k.GetValue('UserEmail'); if ($v) { Sistema 'Nube' "OneDrive ($($k.PSChildName))" $v $u } }
+        }
+    }
+    Intentar "Cuentas de navegador de $u" {
+        $nav = @{ Chrome = 'Google\Chrome'; Edge = 'Microsoft\Edge'; Brave = 'BraveSoftware\Brave-Browser' }
+        foreach ($n in $nav.Keys) {
+            $f = "$($p.Ruta)\AppData\Local\$($nav[$n])\User Data\Local State"
+            if (Test-Path -LiteralPath $f) { foreach ($m in [regex]::Matches((Get-Content -LiteralPath $f -Raw -Encoding UTF8 -ErrorAction Stop), '"user_name"\s*:\s*"([^"]+@[^"]+)"')) { Sistema 'Nube' "Cuenta sincronizada en $n" $m.Groups[1].Value $u } }
+        }
+    }
+}
+Intentar 'Bases de datos (ODBC) y programas de gestión' {
+    $dsn = @([pscustomobject]@{ U = 'Todos'; R = 'HKLM:\SOFTWARE\ODBC\ODBC.INI' }, [pscustomobject]@{ U = 'Todos'; R = 'HKLM:\SOFTWARE\WOW6432Node\ODBC\ODBC.INI' })
+    $dsn += $perfiles | Where-Object Cargado | ForEach-Object { [pscustomobject]@{ U = $_.Usuario; R = "$($_.Registro)\Software\ODBC\ODBC.INI" } }
+    foreach ($d in $dsn) { foreach ($k in Get-ChildItem $d.R -ErrorAction SilentlyContinue) { $srv = $k.GetValue('Server'); if ($srv) { Sistema 'Base de datos' "$($k.PSChildName) en $srv" $k.GetValue('LastUser') $d.U } } }
+    foreach ($g in Obtener-Programas | Where-Object { $_.Nombre -match '(?i)\bSAP\b|tango|bejerman|odoo|dynamics|\bERP\b|\bCRM\b|softland|contpaq|sql server management|dbeaver|slack|\bteams\b|zoom|dropbox|google drive|filezilla' }) { Sistema 'Programa' $g.Nombre '' '' }
+}
+foreach ($x in $sal | Where-Object { $_.Tipo -match '^(RDP|SSH \(PuTTY\)|WinSCP|Unidad de red|VPN)' }) { Sistema $(if ($x.Tipo -like 'VPN*') { 'VPN' } else { 'Remoto' }) "$($x.Tipo): $($x.Destino)" $x.Cuenta $x.Usuario }
+$det = @($det | Sort-Object Sistema, Cuenta, Usuario -Unique)
+Guardar-Csv 'sistemas-detectados' $det
+
 $persona = (Leer-Json (Join-Path $Carpeta 'consentimiento.json')).Persona
-$lista = New-Object System.Collections.ArrayList; $cfg.SistemasEmpresa | ForEach-Object { [void]$lista.Add($_) }
-if ($int) { $o = Read-Host '  Otros sistemas que usa, separados por coma'; $o -split ',' | Where-Object { $_.Trim() } | ForEach-Object { [void]$lista.Add($_.Trim()) } }
-$matriz = @(foreach ($s in $lista) {
-    $cta = Preguntar "$s - cuenta que usa (NO si no accede)" $int
-    if (Es-No $cta) { continue }
-    $mfa = Preguntar "$s - ¿tiene MFA? (s/n)" $int
-    $adm = Preguntar "$s - ¿es administrador ahí? (s/n)" $int
-    [pscustomobject]@{ Persona = $persona; Sistema = $s; Cuenta = $cta; MFA = $mfa; Administrador = $adm; Validado = 'Pendiente' }
-    if (Es-No $mfa) { Nuevo-Hallazgo $(if (Es-Si $adm) { 'Critica' } else { 'Alta' }) 'Sistema de la empresa sin MFA' "$s ($cta)" 'Activar MFA, empezando por correo, VPN y cuentas administradoras.' }
+if ($int) {
+    Write-Host "  Sistemas detectados: $($det.Count). Lo que se usa solo por web no se detecta. Nunca anote contraseñas." -ForegroundColor Yellow
+    $det | Format-Table Tipo, Sistema, Cuenta -AutoSize | Out-Host
+}
+$manual = @($cfg.SistemasEmpresa)
+if ($int) { $manual += (Read-Host '  Sistemas web u otros que falten, separados por coma (Enter = ninguno)') -split ',' }
+$filas = @($det) + @($manual | Where-Object { "$_".Trim() } | ForEach-Object { [pscustomobject]@{ Tipo = 'Manual'; Sistema = "$_".Trim(); Cuenta = ''; Usuario = '' } })
+$matriz = @(foreach ($f in $filas) {
+    $cta = $f.Cuenta
+    if ($f.Tipo -eq 'Manual') { $cta = Preguntar "$($f.Sistema) - cuenta que usa (NO si no accede)" $int; if (Es-No $cta) { continue } }
+    $mfa = 'Sin responder'; $adm = 'Sin responder'
+    if ($f.Tipo -in 'Manual', 'Correo', 'Nube', 'VPN') {
+        $mfa = Preguntar "$($f.Sistema) $cta - ¿tiene MFA? (s/n, Enter = no sabe)" $int
+        if (Es-No $mfa) { $adm = Preguntar "$($f.Sistema) - ¿es administrador ahí? (s/n)" $int }
+    }
+    [pscustomobject]@{ Persona = $persona; Usuario = $f.Usuario; Sistema = $f.Sistema; Cuenta = $cta; MFA = $mfa; Administrador = $adm; Origen = $(if ($f.Tipo -eq 'Manual') { 'Informado' } else { 'Detectado' }); Validado = 'Pendiente' }
+    if (Es-No $mfa) { Nuevo-Hallazgo $(if (Es-Si $adm) { 'Critica' } else { 'Alta' }) 'Cuenta o sistema sin MFA' "$($f.Sistema) ($cta)" 'Activar MFA, empezando por correo, VPN y cuentas administradoras.' }
 })
+$sinMfa = @($matriz | Where-Object { $_.MFA -eq 'Sin responder' })
+if ($sinMfa) { [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = 6; Control = 'MFA de los sistemas'; Motivo = "Sin confirmar en $($sinMfa.Count) sistemas (ver matriz-accesos.csv)" }) }
 Guardar-Csv 'matriz-accesos' $matriz
 Terminar-Paso

@@ -5,6 +5,7 @@ Iniciar-Paso $Carpeta 1 'Consentimiento'
 $cfg = Get-Config
 $borrado = (Get-Date).AddDays([int]$cfg.DiasRetencionEvidencia).ToString('yyyy-MM-dd')
 $int = -not $NoInteractivo
+if (-not $cfg.Empresa) { $cfg.Empresa = Preguntar 'Nombre de la empresa (para el consentimiento)' $int }
 $persona = Preguntar 'Nombre y apellido de la persona usuaria' $int
 $responsable = Preguntar 'Nombre de quien realiza la revisión' $int
 $e = { param($t) [Net.WebUtility]::HtmlEncode($t) }
@@ -17,7 +18,7 @@ $html = @"
 <b>Responsable de la revisión:</b> $(& $e $responsable)<br><b>Fecha:</b> $(Get-Date -Format 'yyyy-MM-dd')</p>
 <p><b>Finalidad.</b> Detectar riesgos de seguridad en el equipo de trabajo. No es una evaluación de desempeño.</p>
 <p><b>Qué se recolecta.</b> Hardware y sistema operativo; cuentas e inicios de sesión; procesos, servicios y conexiones; programas instalados;
-nombres y ubicación de archivos riesgosos; estado del antivirus; accesos remotos (incluidos los destinos guardados); extensiones del navegador; comandos ejecutados que resulten sospechosos;
+nombres y ubicación de archivos riesgosos; estado del antivirus; accesos remotos (incluidos los destinos guardados); cuentas de correo, nube y navegador configuradas (solo el nombre de la cuenta) y programas de gestión; extensiones del navegador; comandos ejecutados que resulten sospechosos;
 eventos de Windows de los últimos $($cfg.DiasEventos) días y claves del Registro; y las respuestas a una entrevista breve.</p>
 <p><b>Qué no se recolecta.</b> Contraseñas, claves privadas, contenido de documentos o correos, ni historial de navegación.
 Los registros de eventos de Windows se copian completos y podrían contener datos incidentales; solo se usan para esta finalidad.</p>

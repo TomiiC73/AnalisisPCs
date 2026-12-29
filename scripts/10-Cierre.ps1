@@ -41,7 +41,7 @@ $ri = if ($inf) { "$($inf.Resultado) $(if ($inf.Nota) { "($($inf.Nota))" })" } e
 <h2>Cinco acciones prioritarias</h2>$(Tabla $acc @('Severidad','Titulo','Casos','Accion'))
 <h2>Controles sin verificar</h2>$(Tabla $nv @('Paso','Control','Motivo'))
 <h2>Hallazgos</h2>$(Tabla $h @('Severidad','Paso','Titulo','Detalle','Accion'))
-<h2>Matriz de accesos</h2>$(Tabla $matriz @('Persona','Sistema','Cuenta','MFA','Administrador','Validado'))
+<h2>Matriz de accesos</h2>$(Tabla $matriz @('Persona','Usuario','Sistema','Cuenta','MFA','Administrador','Origen','Validado'))
 <h2>Ficha técnica</h2>$(Tabla $ficha @('Dato','Valor'))</html>
 "@ | Out-File (Join-Path $Carpeta 'INFORME.html') -Encoding UTF8
 $man = Join-Path $Carpeta 'manifiesto-sha256.csv'

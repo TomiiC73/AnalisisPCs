@@ -10,7 +10,16 @@ $PatronComandoSospechoso = '(?i)\bmshta\b|(powershell|pwsh|cmd|msiexec|curl|bits
 $PatronPirateria = '(?i)(^|[^a-z])(crack(ed)?|keygen|kmspico|kmsauto|kms[ _-]?tools?|activador|re-?loader|autokms|aact|hwidgen)([^a-z]|$)'
 $PatronRemoto = '(?i)anydesk|teamviewer|rustdesk|ultraviewer|screenconnect|connectwise|logmein|gotoassist|gotomypc|splashtop|ammyy|supremo|remoteutilities|remote utilities|radmin|tightvnc|ultravnc|realvnc|vncserver|winvnc|dwagent|dwservice|chrome ?remote ?desktop|remoting_host|atera|meshagent|mesh agent|netsupport|aeroadmin|parsec|zohoassist|zoho assist|hoptodesk'
 
-function Get-Config { Get-Content (Join-Path $script:RaizProyecto 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json }
+# config.json es opcional: lo que falte usa estos valores.
+function Get-Config {
+    $c = [ordered]@{ Empresa = ''; DiasEventos = 60; DiasRetencionEvidencia = 30; HerramientasRemotasAutorizadas = @(); SistemasEmpresa = @() }
+    $f = Join-Path $script:RaizProyecto 'config.json'
+    if (Test-Path -LiteralPath $f) {
+        $j = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($k in @($c.Keys)) { if ($j.$k) { $c[$k] = $j.$k } }
+    }
+    [pscustomobject]$c
+}
 
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()

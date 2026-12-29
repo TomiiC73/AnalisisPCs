@@ -78,9 +78,14 @@ $archivos = @(Intentar 'Archivos riesgosos (puede tardar)' {
         $lugares += , @("$($p.Ruta)\AppData", $false)
     }
     $lugares += , @("$env:PUBLIC", $true); $lugares += , @("$env:ProgramData", $false); $lugares += , @("$env:SystemRoot\Temp", $true)
+    # Resto de las unidades fijas, sin Windows ni Archivos de programa (los cubren los pasos 4, 5 y 8).
+    foreach ($u in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop) {
+        Get-ChildItem -LiteralPath "$($u.DeviceID)\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            $_.Name -notmatch '^(?i)(Windows(\.old)?|Program Files( \(x86\))?|ProgramData|Users|\$.*|System Volume Information|Recovery|MSOCache)$' } | ForEach-Object { $lugares += , @($_.FullName, $true) }
+    }
     foreach ($l in $lugares) {
         if (-not (Test-Path -LiteralPath $l[0])) { continue }
-        Get-ChildItem -LiteralPath $l[0] -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem -LiteralPath $l[0] -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git)\\' } | ForEach-Object {
             $x = $_.Extension.ToLower(); $m = @(); $pers = $l[1]
             if ($_.Name -match '(?i)\.(pdf|docx?|xlsx?|jpe?g|png|txt|mp4|zip)\s*\.(exe|scr|com|pif|js|vbs|hta|bat|cmd|lnk)$') { $m += 'doble extensión' }
             if ($_.Name -match $PatronPirateria -and ($pers -or $x -in $ejec)) { $m += 'posible pirata/activador' }

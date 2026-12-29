@@ -4,9 +4,8 @@ Scripts de PowerShell para los diez pasos de la auditoría. Leen información; n
 
 ## Uso
 
-1. Complete `config.json`: empresa, días de retención, herramientas remotas autorizadas (por ejemplo `["AnyDesk"]`) y sistemas de la empresa.
-2. Copie la carpeta al equipo o a una unidad NTFS cifrada.
-3. Con el usuario presente y **sin reiniciar**, abra PowerShell como administrador en la carpeta y ejecute:
+1. Copie la carpeta al equipo o a una unidad NTFS cifrada.
+2. Con el usuario presente y **sin reiniciar**, abra PowerShell como administrador en la carpeta y ejecute:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1
@@ -22,6 +21,10 @@ powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1 -Continuar .\R
 
 `-SinInternet` omite las consultas a winget y Windows Update. La consulta a winget acepta los términos de su origen de paquetes.
 
+## Configuración opcional
+
+No hace falta configurar nada: el escaneo detecta las herramientas remotas, las cuentas de correo y nube, las VPN, los destinos remotos, las bases ODBC y los programas de gestión. En `config.json` puede fijar el nombre de la empresa, los días de eventos y de retención, sistemas que quiera preguntar siempre y herramientas remotas autorizadas (por ejemplo `["AnyDesk"]`). Sin esa lista, todo acceso remoto se informa como "sin confirmar".
+
 ## Qué cubre cada paso
 
 | Paso | Script | Parte manual |
@@ -31,7 +34,7 @@ powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1 -Continuar .\R
 | 3. Equipo | `03-Equipo.ps1` | |
 | 4. Procesos y servicios | `04-Procesos.ps1` | Revisar lo marcado |
 | 5. Programas, archivos y antivirus | `05-Programas.ps1` | Revisar lo marcado |
-| 6. Accesos | `06-Accesos.ps1` | Completar la matriz |
+| 6. Accesos | `06-Accesos.ps1` | Agregar sistemas web y confirmar MFA |
 | 7. Eventos y Registro | `07-Eventos.ps1` | Revisar el resumen |
 | 8. Infostealers | `08-Infostealers.ps1` | Consultar credenciales filtradas y confirmar indicios |
 | 9. Hábitos | `09-Habitos.ps1` | |
@@ -45,6 +48,7 @@ powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1 -Continuar .\R
 - Lo que no se pudo leer aparece en **Controles sin verificar**, nunca como correcto.
 - Windows puede no conservar 60 días de eventos: vea `07-Eventos\cobertura.csv`.
 - No se leen contraseñas, llaves privadas ni el contenido de documentos. Los comandos se guardan con los secretos ocultos en lo posible; los `.evtx` se copian completos y pueden contener datos sensibles.
+- Los sistemas que se usan solo desde el navegador no se detectan, porque no se lee el historial. Tampoco se puede saber desde la PC si una cuenta tiene MFA.
 - El modelo de consentimiento debe revisarlo el área legal o de RR. HH.
 
 **No suba `Resultados/` al repositorio.** Contiene datos personales y está excluida en `.gitignore`.
