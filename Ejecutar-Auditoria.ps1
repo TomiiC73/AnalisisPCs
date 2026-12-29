@@ -17,7 +17,9 @@ else {
     $carpeta = Join-Path $Salida ("{0}_{1}" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmm'))
     New-Item -ItemType Directory $carpeta -Force -ErrorAction Stop | Out-Null
     $carpeta = (Resolve-Path -LiteralPath $carpeta).Path
-    $null = icacls.exe $carpeta /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' 2>&1
+    # También la cuenta que ejecuta: el navegador abre el consentimiento y el informe sin permisos elevados.
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $null = icacls.exe $carpeta /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)F" 2>&1
     if ($LASTEXITCODE) { Write-Warning 'No se pudo restringir el acceso a la carpeta (¿USB en FAT/exFAT?). Use una unidad NTFS cifrada.' }
 }
 $def = [ordered]@{
