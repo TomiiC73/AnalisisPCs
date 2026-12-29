@@ -1,0 +1,7 @@
+{
+  "Empresa": "COMPLETAR",
+  "DiasEventos": 60,
+  "DiasRetencionEvidencia": 30,
+  "HerramientasRemotasAutorizadas": [],
+  "SistemasEmpresa": ["Correo", "VPN", "Sistema de gestion", "Archivos compartidos"]
+}

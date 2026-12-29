@@ -1,0 +1,49 @@
+﻿# Paso 10: clasifica hallazgos, valida la matriz y genera el informe con cinco acciones prioritarias.
+param([Parameter(Mandatory)][string]$Carpeta, [switch]$NoInteractivo)
+. (Join-Path $PSScriptRoot '..\lib\Comun.ps1')
+Iniciar-Paso $Carpeta 10 'Cierre'
+$orden = @{ Critica = 0; Alta = 1; Media = 2; Baja = 3; Info = 4 }
+$h = @(); $nv = @(); $hechos = @(1)
+foreach ($n in 1..9) {
+    $j = Leer-Json (Join-Path $Carpeta ('_datos\paso{0:00}.json' -f $n))
+    if ($j) { $hechos += $n; $h += @($j.Hallazgos | Where-Object { $_ }); $nv += @($j.NoVerificado | Where-Object { $_ }) }
+    else { $nv += [pscustomobject]@{ Paso = $n; Control = 'Paso completo'; Motivo = 'No se ejecutó o se interrumpió' } }
+}
+$h = @($h | Sort-Object @{e = { $orden[$_.Severidad] } }, Paso, Titulo)
+Guardar-Csv 'hallazgos' $h
+Guardar-Csv 'no-verificado' $nv
+$acc = @($h | Where-Object { $_.Severidad -ne 'Info' } | Group-Object Titulo | ForEach-Object { [pscustomobject]@{ Orden = ($_.Group | ForEach-Object { $orden[$_.Severidad] } | Measure-Object -Minimum).Minimum; Severidad = $_.Group[0].Severidad; Titulo = $_.Name; Casos = $_.Count; Accion = $_.Group[0].Accion } } | Sort-Object Orden, @{e = 'Casos'; Descending = $true } | Select-Object -First 5)
+Guardar-Csv 'acciones-prioritarias' $acc
+
+$fm = Join-Path $Carpeta '06-Accesos\matriz-accesos.csv'; $matriz = @()
+if ((Test-Path $fm) -and (Get-Content $fm -TotalCount 1 -Encoding UTF8) -match 'Persona') { $matriz = @(Import-Csv $fm -Delimiter ';' -Encoding UTF8) }
+if ($matriz) {
+    $matriz | Format-Table Sistema, Cuenta, MFA, Administrador -AutoSize | Out-Host
+    if (Es-Si (Preguntar '¿La persona validó esta matriz de accesos? (s/n)' (-not $NoInteractivo))) { foreach ($m in $matriz) { $m.Validado = Get-Date -Format 'yyyy-MM-dd' }; $matriz | Export-Csv $fm -NoTypeInformation -Encoding UTF8 -Delimiter ';' }
+}
+function E($t) { [Net.WebUtility]::HtmlEncode("$t") }
+function Tabla($d, [string[]]$cols) {
+    if (-not @($d).Count) { return '<p>Sin registros.</p>' }
+    '<table><tr>' + (($cols | ForEach-Object { "<th>$(E $_)</th>" }) -join '') + '</tr>' + ((@($d) | ForEach-Object { $x = $_; "<tr class='$(E $x.Severidad)'>" + (($cols | ForEach-Object { "<td>$(E $x.$_)</td>" }) -join '') + '</tr>' }) -join "`n") + '</table>'
+}
+$c = Leer-Json (Join-Path $Carpeta 'consentimiento.json'); $fi = Leer-Json (Join-Path $Carpeta '_datos\ficha.json'); $inf = Leer-Json (Join-Path $Carpeta '_datos\infostealer.json')
+$ficha = @(if ($fi) { $fi.PSObject.Properties | ForEach-Object { [pscustomobject]@{ Dato = $_.Name; Valor = $_.Value } } })
+$cuenta = ($orden.Keys | Sort-Object { $orden[$_] } | ForEach-Object { $s = $_; "$s`: $(@($h | Where-Object Severidad -eq $s).Count)" }) -join ' &middot; '
+$ri = if ($inf) { "$($inf.Resultado) $(if ($inf.Nota) { "($($inf.Nota))" })" } else { 'No evaluado' }
+@"
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Informe $env:COMPUTERNAME</title>
+<style>body{font:11pt Calibri,sans-serif;max-width:28cm;margin:1cm auto;padding:0 1cm;color:#222}table{border-collapse:collapse;width:100%;margin-bottom:1cm}td,th{border:1px solid #bbb;padding:5px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;white-space:nowrap}
+.Critica td:first-child{border-left:7px solid #a00}.Alta td:first-child{border-left:7px solid #e06000}.Media td:first-child{border-left:7px solid #d9a800}.Baja td:first-child{border-left:7px solid #4080c0}</style>
+<h1>Informe de seguridad: $(E $env:COMPUTERNAME)</h1>
+<p><b>Persona:</b> $(E $c.Persona) &middot; <b>Responsable:</b> $(E $c.Responsable) &middot; <b>Fecha:</b> $(Get-Date -Format 'yyyy-MM-dd') &middot; <b>Borrar evidencia desde:</b> $(E $c.BorrarDesde)</p>
+<p><b>Infostealers:</b> $(E $ri)<br><b>Hallazgos:</b> $cuenta</p>
+<p>Los resultados automáticos son preliminares: el responsable debe revisarlos antes de entregar el informe.</p>
+<h2>Cinco acciones prioritarias</h2>$(Tabla $acc @('Severidad','Titulo','Casos','Accion'))
+<h2>Controles sin verificar</h2>$(Tabla $nv @('Paso','Control','Motivo'))
+<h2>Hallazgos</h2>$(Tabla $h @('Severidad','Paso','Titulo','Detalle','Accion'))
+<h2>Matriz de accesos</h2>$(Tabla $matriz @('Persona','Sistema','Cuenta','MFA','Administrador','Validado'))
+<h2>Ficha técnica</h2>$(Tabla $ficha @('Dato','Valor'))</html>
+"@ | Out-File (Join-Path $Carpeta 'INFORME.html') -Encoding UTF8
+$man = Join-Path $Carpeta 'manifiesto-sha256.csv'
+Get-ChildItem -LiteralPath $Carpeta -Recurse -File | Where-Object FullName -ne $man | Get-FileHash -Algorithm SHA256 | Select-Object Hash, Path | Export-Csv $man -NoTypeInformation -Encoding UTF8 -Delimiter ';'
+Write-Host "`nInforme: $(Join-Path $Carpeta 'INFORME.html')" -ForegroundColor Green

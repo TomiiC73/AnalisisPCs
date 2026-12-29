@@ -1,0 +1,190 @@
+﻿# Funciones compartidas. Compatible con Windows PowerShell 5.1.
+Set-StrictMode -Off
+$ErrorActionPreference = 'Continue'
+$script:Hallazgos = New-Object System.Collections.ArrayList
+$script:NoVerificado = New-Object System.Collections.ArrayList
+$script:CacheFirma = @{}
+$script:RaizProyecto = Split-Path $PSScriptRoot -Parent
+
+$PatronComandoSospechoso = '(?i)\bmshta\b|(powershell|pwsh|cmd|msiexec|curl|bitsadmin|certutil|wscript|cscript|rundll32|regsvr32)(\.exe)?\b.*(https?:|\\\\\d|\s-e(nc|ncodedcommand|c)?\s|\bhidden\b|frombase64|downloadstring|invoke-expression|\biex\b)|\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b.*\|\s*(iex|invoke-expression)'
+$PatronPirateria = '(?i)(^|[^a-z])(crack(ed)?|keygen|kmspico|kmsauto|kms[ _-]?tools?|activador|re-?loader|autokms|aact|hwidgen)([^a-z]|$)'
+$PatronRemoto = '(?i)anydesk|teamviewer|rustdesk|ultraviewer|screenconnect|connectwise|logmein|gotoassist|gotomypc|splashtop|ammyy|supremo|remoteutilities|remote utilities|radmin|tightvnc|ultravnc|realvnc|vncserver|winvnc|dwagent|dwservice|chrome ?remote ?desktop|remoting_host|atera|meshagent|mesh agent|netsupport|aeroadmin|parsec|zohoassist|zoho assist|hoptodesk'
+
+function Get-Config { Get-Content (Join-Path $script:RaizProyecto 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json }
+
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Iniciar-Paso([string]$Carpeta, [int]$Numero, [string]$Nombre) {
+    if ($Numero -gt 1 -and -not (Test-Path (Join-Path $Carpeta 'consentimiento.json'))) {
+        throw "No hay consentimiento registrado en '$Carpeta'. Ejecute primero el paso 1. Sin firma, no se avanza."
+    }
+    $script:Carpeta = $Carpeta
+    $script:Paso = $Numero
+    $script:Dir = Join-Path $Carpeta ('{0:00}-{1}' -f $Numero, $Nombre)
+    New-Item -ItemType Directory -Path $script:Dir -Force | Out-Null
+    Write-Host ("`n=== Paso {0}: {1} ===" -f $Numero, $Nombre) -ForegroundColor Cyan
+}
+
+function Terminar-Paso {
+    $d = Join-Path $script:Carpeta '_datos'
+    New-Item -ItemType Directory -Path $d -Force | Out-Null
+    $o = [pscustomobject]@{ Paso = $script:Paso; Hallazgos = @($script:Hallazgos); NoVerificado = @($script:NoVerificado) }
+    ConvertTo-Json -InputObject $o -Depth 5 | Out-File (Join-Path $d ('paso{0:00}.json' -f $script:Paso)) -Encoding UTF8
+    Write-Host ("Paso {0} listo: {1} hallazgos, {2} controles sin verificar." -f $script:Paso, $script:Hallazgos.Count, $script:NoVerificado.Count) -ForegroundColor Green
+}
+
+function Nuevo-Hallazgo {
+    param([ValidateSet('Critica','Alta','Media','Baja','Info')][string]$Severidad, [string]$Titulo, [string]$Detalle, [string]$Accion)
+    [void]$script:Hallazgos.Add([pscustomobject]@{ Paso = $script:Paso; Severidad = $Severidad; Titulo = $Titulo; Detalle = $Detalle; Accion = $Accion })
+}
+
+# Ejecuta un control. Si falla queda como "no verificado": un error nunca se informa como "sin problemas".
+function Intentar([string]$Control, [scriptblock]$Bloque) {
+    Write-Host "  - $Control"
+    try { & $Bloque }
+    catch {
+        [void]$script:NoVerificado.Add([pscustomobject]@{ Paso = $script:Paso; Control = $Control; Motivo = $_.Exception.Message })
+        Write-Warning "$Control : $($_.Exception.Message)"
+    }
+}
+
+function Guardar-Csv([string]$Nombre, $Datos) {
+    $f = Join-Path $script:Dir "$Nombre.csv"
+    $filas = @($Datos | Where-Object { $null -ne $_ })
+    if ($filas.Count) { $filas | Export-Csv $f -NoTypeInformation -Encoding UTF8 -Delimiter ';' }
+    else { 'Sin registros' | Out-File $f -Encoding UTF8 }
+}
+
+function Guardar-Json([string]$Ruta, $Datos) { ConvertTo-Json -InputObject $Datos -Depth 6 | Out-File $Ruta -Encoding UTF8 }
+
+function Leer-Json([string]$Ruta) {
+    if (Test-Path $Ruta) { Get-Content $Ruta -Raw -Encoding UTF8 | ConvertFrom-Json }
+}
+
+function Preguntar([string]$Texto, [bool]$Interactivo = $true) {
+    if (-not $Interactivo) { return 'Sin responder' }
+    $r = Read-Host "  $Texto"
+    if ([string]::IsNullOrWhiteSpace($r)) { 'Sin responder' } else { $r.Trim() }
+}
+
+function Es-Si([string]$t) { $t -match '^(?i)s[ií]?$' }
+function Es-No([string]$t) { $t -match '^(?i)no?$' }
+
+# Oculta contraseñas y tokens antes de guardar una línea de comandos.
+function Ocultar-Secretos([string]$t) {
+    if (-not $t) { return $t }
+    $t = $t -replace '(?i)((?:password|passwd|pwd|pass|clave|contrase.a|token|secret|api[_-]?key)["'']?\s*[=: ]\s*)("[^"]*"|''[^'']*''|\S+)', '$1***'
+    $t = $t -replace '(?i)(\s/(?:p|pass|rp):)\S+', '$1***'
+    $t = $t -replace '(?i)(://[^/\s:@]+:)[^@\s]+@', '$1***@'
+    $t = $t -replace '(?i)(bearer\s+)\S+', '$1***'
+    $t = $t -replace '(?i)(\bnet1?(?:\.exe)?\s+user\s+\S+\s+)(?!/)\S+', '$1***'
+    $t = $t -replace '(?i)(/user:\S+\s+)(?!/)\S+', '$1***'
+    $t
+}
+
+function Obtener-RutaExe([string]$Cmd) {
+    if (-not $Cmd) { return $null }
+    $c = [Environment]::ExpandEnvironmentVariables($Cmd.Trim())
+    if ($c -match '^"([^"]+)"') { $r = $Matches[1] }
+    elseif ($c -match '(?i)^(.+?\.(exe|dll|sys|com|scr|bat|cmd|vbs|js|ps1|hta))(\s|,|$)') { $r = $Matches[1] }
+    else { $r = ($c -split '\s')[0] }
+    $r = $r -replace '^\\\?\?\\', ''
+    $r = $r -replace '(?i)^\\SystemRoot\\', "$env:SystemRoot\"
+    $r = $r -replace '(?i)^system32\\', "$env:SystemRoot\System32\"
+    if ($r -and $r -notmatch '[\\/]') { $g = Get-Command $r -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($g) { $r = $g.Path } }
+    $r
+}
+
+# Archivos solo en la nube (OneDrive): leerlos forzaría su descarga.
+function Es-SoloNube($Item) { (([int]$Item.Attributes) -band 0x401000) -ne 0 }
+
+function Obtener-Firma([string]$Ruta) {
+    if (-not $Ruta) { return [pscustomobject]@{ Estado = 'SinRuta'; Firmante = '' } }
+    if ($script:CacheFirma.ContainsKey($Ruta)) { return $script:CacheFirma[$Ruta] }
+    $r = [pscustomobject]@{ Estado = 'NoVerificable'; Firmante = '' }
+    try {
+        $i = Get-Item -LiteralPath $Ruta -Force -ErrorAction Stop
+        if (Es-SoloNube $i) { $r.Estado = 'SoloEnNube' }
+        else {
+            $s = Get-AuthenticodeSignature -LiteralPath $Ruta -ErrorAction Stop
+            $r.Estado = [string]$s.Status
+            if ($s.SignerCertificate) { $r.Firmante = ($s.SignerCertificate.Subject -replace '^CN="?([^",]+).*$', '$1') }
+        }
+    } catch [System.Management.Automation.ItemNotFoundException] { $r.Estado = 'ArchivoInexistente' } catch { }
+    $script:CacheFirma[$Ruta] = $r
+    $r
+}
+
+function Firma-Mala([string]$Estado) { $Estado -in 'NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError' }
+function En-CarpetaEscribible([string]$Ruta) { $Ruta -match '(?i)\\Users\\|\\ProgramData\\|\\Temp\\|\\Recycle|\\PerfLogs\\' }
+
+function Obtener-Hash([string]$Ruta) {
+    try {
+        if (Es-SoloNube (Get-Item -LiteralPath $Ruta -Force -ErrorAction Stop)) { return 'SoloEnNube' }
+        (Get-FileHash -LiteralPath $Ruta -Algorithm SHA256 -ErrorAction Stop).Hash
+    } catch { '' }
+}
+
+# Perfiles reales. Se recorren todos porque, al elevar con otra cuenta, HKCU es la del técnico y no la del usuario.
+function Obtener-Perfiles {
+    foreach ($p in Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { -not $_.Special -and $_.SID -match '^S-1-(5-21|12-1)-' }) {
+        $n = $p.SID
+        try { $n = (New-Object Security.Principal.SecurityIdentifier $p.SID).Translate([Security.Principal.NTAccount]).Value } catch { }
+        [pscustomobject]@{
+            Usuario = $n; SID = $p.SID; Ruta = $p.LocalPath; UltimoUso = $p.LastUseTime; Cargado = [bool]$p.Loaded
+            Registro = "Registry::HKEY_USERS\$($p.SID)"
+        }
+    }
+}
+
+function Obtener-UsuarioActivo {
+    $u = (Get-CimInstance Win32_ComputerSystem).UserName
+    if (-not $u) {
+        $e = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
+        if ($e) { $o = Invoke-CimMethod -InputObject $e -MethodName GetOwner; $u = "$($o.Domain)\$($o.User)" }
+    }
+    $u
+}
+
+function Obtener-Administradores {
+    # ADSI evita el error de Get-LocalGroupMember cuando hay cuentas huérfanas o de Entra ID.
+    $nombre = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    Obtener-MiembrosGrupo $nombre
+}
+
+function Obtener-MiembrosGrupo([string]$Nombre) {
+    $g = [ADSI]"WinNT://$env:COMPUTERNAME/$Nombre,group"
+    foreach ($m in @($g.psbase.Invoke('Members'))) {
+        $ruta = $m.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $m, $null)
+        $sid = ''
+        try { $sid = (New-Object Security.Principal.SecurityIdentifier ($m.GetType().InvokeMember('objectSid', 'GetProperty', $null, $m, $null)), 0).Value } catch { }
+        [pscustomobject]@{ Grupo = $Nombre; Miembro = ($ruta -replace '^WinNT://', '' -replace '/', '\'); SID = $sid }
+    }
+}
+
+function Leer-Eventos([hashtable]$Filtro, [int]$Max = 0) {
+    $a = @{ FilterHashtable = $Filtro; ErrorAction = 'Stop' }
+    if ($Max) { $a.MaxEvents = $Max }
+    try { Get-WinEvent @a }
+    catch { if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { throw } }
+}
+
+function Datos-Evento($Evento) {
+    $h = @{}
+    $x = [xml]$Evento.ToXml()
+    foreach ($d in $x.Event.EventData.Data) { if ($d.Name) { $h[$d.Name] = $d.'#text' } }
+    $h
+}
+
+function Obtener-Programas {
+    $claves = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $claves += Obtener-Perfiles | Where-Object Cargado | ForEach-Object { "$($_.Registro)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }
+    foreach ($c in $claves) {
+        Get-ItemProperty $c -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 } | ForEach-Object {
+            [pscustomobject]@{ Nombre = $_.DisplayName; Version = $_.DisplayVersion; Fabricante = $_.Publisher; Instalado = $_.InstallDate; Ubicacion = $_.InstallLocation; Ambito = $(if ($c -like 'HKLM*') { 'Equipo' } else { 'Usuario' }) }
+        }
+    }
+}

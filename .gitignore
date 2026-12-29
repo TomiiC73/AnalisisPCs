@@ -1,0 +1,5 @@
+# La evidencia contiene datos personales: nunca debe subirse
+Resultados/
+*.evtx
+*.zip
+*.reg
