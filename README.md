@@ -8,20 +8,26 @@ El usuario debe estar presente y el equipo **sin reiniciar**.
 
 ### Con un solo comando
 
-1. Conecte el pendrive llamado **PS3**.
-2. Abra el cmd y pegue esto. No importa en qué carpeta esté:
+1. Descomprima el programa en el pendrive llamado **PS3**, en la carpeta que quiera.
+2. Conecte el pendrive a la PC, abra el cmd y pegue esto. No importa la carpeta del cmd ni la letra del pendrive:
 
 ```bat
-md C:\AnalisisPcs 2>nul & curl -fL -o C:\AnalisisPcs\a.zip https://github.com/TomiiC73/AnalisisPCs/archive/refs/heads/main.zip && tar -xf C:\AnalisisPcs\a.zip -C C:\AnalisisPcs --strip-components=1 && C:\AnalisisPcs\EJECUTAR-AUDITORIA.cmd
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Get-CimInstance Win32_LogicalDisk | Where-Object VolumeName -eq 'PS3' | ForEach-Object { Get-ChildItem ($_.DeviceID + '\') -Recurse -Depth 3 -Filter EJECUTAR-AUDITORIA.cmd -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime | Select-Object -Last 1; if ($p) { & $p.FullName } else { 'No encuentro el programa en el pendrive PS3' }"
 ```
 
 3. Acepte el permiso de administrador, si lo pide, y escriba el número de ficha, la persona que usa el equipo y el auditor.
 
-Descarga la última versión en `C:\AnalisisPcs` y la ejecuta. Necesita Internet y Windows 11, o Windows 10 versión 1803 o posterior. Las opciones se agregan al final del comando, por ejemplo ` -BusquedaCompleta`.
+También puede abrir el pendrive y hacer doble clic en `EJECUTAR-AUDITORIA.cmd`. En el comando, las opciones van después de `$p.FullName`, por ejemplo `& $p.FullName -BusquedaCompleta`.
 
-### Sin Internet
+La copia del pendrive no se actualiza sola: para tener la última versión, descargue de nuevo el ZIP. Si un equipo da indicios de malware, vuelva a copiar el programa antes de seguir con el próximo, porque el pendrive pudo quedar alterado.
 
-Copie la carpeta completa al pendrive o al equipo y haga doble clic en `EJECUTAR-AUDITORIA.cmd`.
+### Sin copiar el programa al pendrive
+
+Este otro comando descarga la última versión en `C:\AnalisisPcs` y la ejecuta. Necesita Internet y Windows 11, o Windows 10 versión 1803 o posterior. Las opciones se agregan al final:
+
+```bat
+md C:\AnalisisPcs 2>nul & curl -fL -o C:\AnalisisPcs\a.zip https://github.com/TomiiC73/AnalisisPCs/archive/refs/heads/main.zip && tar -xf C:\AnalisisPcs\a.zip -C C:\AnalisisPcs --strip-components=1 && C:\AnalisisPcs\EJECUTAR-AUDITORIA.cmd
+```
 
 El informe se abre solo al terminar. También se puede ejecutar desde PowerShell:
 
