@@ -116,7 +116,7 @@ foreach ($x in $sal | Where-Object { $_.Tipo -match '^(RDP|SSH \(PuTTY\)|WinSCP|
 $det = @($det | Sort-Object Sistema, Cuenta, Usuario -Unique)
 Guardar-Csv 'sistemas-detectados' $det
 
-$persona = (Leer-Json (Join-Path $Carpeta 'consentimiento.json')).Persona
+$persona = (Leer-Json (Join-Path $Carpeta 'revision.json')).Persona
 if ($int) {
     Write-Host "  Sistemas detectados: $($det.Count). Lo que se usa solo por web no se detecta. Nunca anote contraseñas." -ForegroundColor Yellow
     $det | Format-Table Tipo, Sistema, Cuenta -AutoSize | Out-Host

@@ -3,10 +3,10 @@ param([Parameter(Mandatory)][string]$Carpeta, [switch]$NoInteractivo)
 . (Join-Path $PSScriptRoot '..\lib\Comun.ps1')
 Iniciar-Paso $Carpeta 10 'Cierre'
 $orden = @{ Critica = 0; Alta = 1; Media = 2; Baja = 3; Info = 4 }
-$h = @(); $nv = @(); $hechos = @(1)
-foreach ($n in 1..9) {
+$h = @(); $nv = @()
+foreach ($n in 2..9) {
     $j = Leer-Json (Join-Path $Carpeta ('_datos\paso{0:00}.json' -f $n))
-    if ($j) { $hechos += $n; $h += @($j.Hallazgos | Where-Object { $_ }); $nv += @($j.NoVerificado | Where-Object { $_ }) }
+    if ($j) { $h += @($j.Hallazgos | Where-Object { $_ }); $nv += @($j.NoVerificado | Where-Object { $_ }) }
     else { $nv += [pscustomobject]@{ Paso = $n; Control = 'Paso completo'; Motivo = 'No se ejecutó o se interrumpió' } }
 }
 $h = @($h | Sort-Object @{e = { $orden[$_.Severidad] } }, Paso, Titulo)
@@ -26,7 +26,7 @@ function Tabla($d, [string[]]$cols) {
     if (-not @($d).Count) { return '<p>Sin registros.</p>' }
     '<table><tr>' + (($cols | ForEach-Object { "<th>$(E $_)</th>" }) -join '') + '</tr>' + ((@($d) | ForEach-Object { $x = $_; "<tr class='$(E $x.Severidad)'>" + (($cols | ForEach-Object { "<td>$(E $x.$_)</td>" }) -join '') + '</tr>' }) -join "`n") + '</table>'
 }
-$c = Leer-Json (Join-Path $Carpeta 'consentimiento.json'); $fi = Leer-Json (Join-Path $Carpeta '_datos\ficha.json'); $inf = Leer-Json (Join-Path $Carpeta '_datos\infostealer.json')
+$c = Leer-Json (Join-Path $Carpeta 'revision.json'); $fi = Leer-Json (Join-Path $Carpeta '_datos\ficha.json'); $inf = Leer-Json (Join-Path $Carpeta '_datos\infostealer.json')
 $ficha = @(if ($fi) { $fi.PSObject.Properties | ForEach-Object { [pscustomobject]@{ Dato = $_.Name; Valor = $_.Value } } })
 $cuenta = ($orden.Keys | Sort-Object { $orden[$_] } | ForEach-Object { $s = $_; "$s`: $(@($h | Where-Object Severidad -eq $s).Count)" }) -join ' &middot; '
 $ri = if ($inf) { "$($inf.Resultado) $(if ($inf.Nota) { "($($inf.Nota))" })" } else { 'No evaluado' }
@@ -35,7 +35,7 @@ $ri = if ($inf) { "$($inf.Resultado) $(if ($inf.Nota) { "($($inf.Nota))" })" } e
 <style>body{font:11pt Calibri,sans-serif;max-width:28cm;margin:1cm auto;padding:0 1cm;color:#222}table{border-collapse:collapse;width:100%;margin-bottom:1cm}td,th{border:1px solid #bbb;padding:5px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;white-space:nowrap}
 .Critica td:first-child{border-left:7px solid #a00}.Alta td:first-child{border-left:7px solid #e06000}.Media td:first-child{border-left:7px solid #d9a800}.Baja td:first-child{border-left:7px solid #4080c0}</style>
 <h1>Informe de seguridad: $(E $env:COMPUTERNAME)</h1>
-<p><b>Persona:</b> $(E $c.Persona) &middot; <b>Responsable:</b> $(E $c.Responsable) &middot; <b>Fecha:</b> $(Get-Date -Format 'yyyy-MM-dd') &middot; <b>Borrar evidencia desde:</b> $(E $c.BorrarDesde)</p>
+<p><b>Persona:</b> $(E $c.Persona) &middot; <b>Responsable:</b> $(E $c.Responsable) &middot; <b>Fecha:</b> $(Get-Date -Format 'yyyy-MM-dd') &middot; <b>Borrar evidencia desde:</b> $(E $c.BorrarDesde)<br><b>Autorización de la revisión:</b> $(E $c.Autorizacion)</p>
 <p><b>Infostealers:</b> $(E $ri)<br><b>Hallazgos:</b> $cuenta</p>
 <p>Los resultados automáticos son preliminares: el responsable debe revisarlos antes de entregar el informe.</p>
 <h2>Cinco acciones prioritarias</h2>$(Tabla $acc @('Severidad','Titulo','Casos','Accion'))

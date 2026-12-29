@@ -27,9 +27,7 @@ function Test-Admin {
 }
 
 function Iniciar-Paso([string]$Carpeta, [int]$Numero, [string]$Nombre) {
-    if ($Numero -gt 1 -and -not (Test-Path (Join-Path $Carpeta 'consentimiento.json'))) {
-        throw "No hay consentimiento registrado en '$Carpeta'. Ejecute primero el paso 1. Sin firma, no se avanza."
-    }
+    if (-not (Test-Path (Join-Path $Carpeta 'revision.json'))) { throw "'$Carpeta' no es una revisión iniciada con Ejecutar-Auditoria.ps1." }
     $script:Carpeta = $Carpeta
     $script:Paso = $Numero
     $script:Dir = Join-Path $Carpeta ('{0:00}-{1}' -f $Numero, $Nombre)

@@ -2,7 +2,8 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param([string]$Origen = (Join-Path $PSScriptRoot 'Resultados'))
 foreach ($d in Get-ChildItem -LiteralPath $Origen -Directory -ErrorAction Stop) {
-    $f = Join-Path $d.FullName 'consentimiento.json'
+    $f = Join-Path $d.FullName 'revision.json'
+    if (-not (Test-Path -LiteralPath $f)) { $f = Join-Path $d.FullName 'consentimiento.json' } # revisiones de versiones anteriores
     if (-not (Test-Path -LiteralPath $f)) { continue }
     $c = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
     if ([datetime]$c.BorrarDesde -gt (Get-Date)) { Write-Host "$($d.Name): se conserva hasta $($c.BorrarDesde)"; continue }

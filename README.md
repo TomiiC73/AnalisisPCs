@@ -1,6 +1,6 @@
 # Análisis de seguridad de PCs Windows 10 y 11
 
-Scripts de PowerShell para los diez pasos de la auditoría. Leen información; no cambian la configuración del equipo. Funcionan con el PowerShell 5.1 incluido en Windows.
+Scripts de PowerShell para los pasos 2 a 10 de la auditoría. Leen información; no cambian la configuración del equipo. Funcionan con el PowerShell 5.1 incluido en Windows.
 
 ## Uso
 
@@ -19,7 +19,7 @@ Para retomar una revisión:
 powershell -ExecutionPolicy Bypass -File .\Ejecutar-Auditoria.ps1 -Continuar .\Resultados\EQUIPO_FECHA -Pasos "8,9,10"
 ```
 
-`-SinInternet` omite las consultas a winget y Windows Update. La consulta a winget acepta los términos de su origen de paquetes.
+`-NoInteractivo` no hace preguntas: la entrevista y el MFA quedan como "sin responder". `-SinInternet` omite las consultas a winget y Windows Update. La consulta a winget acepta los términos de su origen de paquetes.
 
 ## Configuración opcional
 
@@ -29,7 +29,7 @@ No hace falta configurar nada: el escaneo detecta las herramientas remotas, las 
 
 | Paso | Script | Parte manual |
 |---|---|---|
-| 1. Consentimiento | `01-Consentimiento.ps1` | Explicar, imprimir y firmar |
+| 1. Consentimiento | No se ejecuta | Cubierto por el contrato firmado con la empresa; conservar una copia |
 | 2. Usuarios | `02-Usuarios.ps1` | Entrevista |
 | 3. Equipo | `03-Equipo.ps1` | |
 | 4. Procesos y servicios | `04-Procesos.ps1` | Revisar lo marcado |
@@ -49,6 +49,5 @@ No hace falta configurar nada: el escaneo detecta las herramientas remotas, las 
 - Windows puede no conservar 60 días de eventos: vea `07-Eventos\cobertura.csv`.
 - No se leen contraseñas, llaves privadas ni el contenido de documentos. Los comandos se guardan con los secretos ocultos en lo posible; los `.evtx` se copian completos y pueden contener datos sensibles.
 - Los sistemas que se usan solo desde el navegador no se detectan, porque no se lee el historial. Tampoco se puede saber desde la PC si una cuenta tiene MFA.
-- El modelo de consentimiento debe revisarlo el área legal o de RR. HH.
 
 **No suba `Resultados/` al repositorio.** Contiene datos personales y está excluida en `.gitignore`.
