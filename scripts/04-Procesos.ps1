@@ -10,9 +10,6 @@ $udp = @(Intentar 'Puertos UDP' { Get-NetUDPEndpoint -ErrorAction Stop })
 
 $procesos = @(Intentar 'Procesos' {
     $todos = @(Get-CimInstance Win32_Process -ErrorAction Stop); $i = 0
-    # El comando que abrió esta auditoría no se marca: tiene que ser antecesor de este proceso y nombrar al programa.
-    $padre = @{}; foreach ($p in $todos) { $padre[[int]$p.ProcessId] = [int]$p.ParentProcessId }
-    $cadena = @(); $x = $PID; while ($x -and $x -notin $cadena) { $cadena += $x; $x = $padre[$x] }
     foreach ($p in $todos) {
         $i++; Avance "Proceso $i de $($todos.Count)" "$($p.Name) $($p.ExecutablePath)" (100 * $i / $todos.Count)
         $u = ''; try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; if ($o.User) { $u = "$($o.Domain)\$($o.User)" } } catch { }
@@ -23,7 +20,7 @@ $procesos = @(Intentar 'Procesos' {
             if ((En-CarpetaEscribible $p.ExecutablePath) -and $f.Estado -ne 'Valid') { $m += 'ejecuta desde carpeta escribible' }
             if ($p.Name -in $deSistema -and $p.ExecutablePath -notmatch '(?i)\\Windows\\(System32|SysWOW64)\\') { $m += 'nombre de sistema fuera de System32' }
         }
-        if ($p.CommandLine -match $PatronComandoSospechoso -and -not ($p.ProcessId -in $cadena -and $p.CommandLine -match 'EJECUTAR-AUDITORIA')) { $m += 'línea de comandos sospechosa' }
+        if (Es-ComandoSospechoso $p.CommandLine) { $m += 'línea de comandos sospechosa' }
         [pscustomobject]@{ Revisar = ($m -join '; '); PID = $p.ProcessId; PadrePID = $p.ParentProcessId; Nombre = $p.Name; Usuario = $u; Ruta = $p.ExecutablePath; Firma = $f.Estado; Firmante = $f.Firmante; Inicio = $p.CreationDate; Comando = Ocultar-Secretos $p.CommandLine
             SHA256 = $(if ($m) { Obtener-Hash $p.ExecutablePath }) }
     }
@@ -47,7 +44,7 @@ $servicios = @(Intentar 'Servicios' {
         $m = @()
         if (Firma-Mala $f.Estado) { $m += "firma: $($f.Estado)" }
         if ((En-CarpetaEscribible $exe) -and $f.Estado -ne 'Valid') { $m += 'archivo en carpeta escribible' }
-        if ($s.PathName -match $PatronComandoSospechoso) { $m += 'línea de comandos sospechosa' }
+        if (Es-ComandoSospechoso $s.PathName) { $m += 'línea de comandos sospechosa' }
         $noc = $s.PathName -and $s.PathName -notmatch '^"' -and $s.PathName -match '(?i)^[a-z]:\\[^"]*?\s[^"]*?\.exe'
         [pscustomobject]@{ Revisar = ($m -join '; '); Nombre = $s.Name; Descripcion = $s.DisplayName; Estado = $s.State; Inicio = $s.StartMode; Cuenta = $s.StartName; Archivo = $exe; Firma = $f.Estado; Firmante = $f.Firmante; RutaSinComillas = [bool]$noc; Comando = Ocultar-Secretos $s.PathName }
     }

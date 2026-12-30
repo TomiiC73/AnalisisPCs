@@ -20,15 +20,15 @@ Intentar 'Comandos pegados (Win+R e historial de PowerShell)' {
     $c = @(foreach ($p in $perfiles) {
         if ($p.Cargado) {
             $k = Get-Item "$($p.Registro)\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -ErrorAction SilentlyContinue
-            if ($k) { foreach ($n in $k.GetValueNames() | Where-Object { $_ -match '^[a-z]$' }) { $v = "$($k.GetValue($n))" -replace '\\1$', ''; if ($v -match $PatronComandoSospechoso) { [pscustomobject]@{ Usuario = $p.Usuario; Origen = 'Win+R'; Comando = Ocultar-Secretos $v } } } }
+            if ($k) { foreach ($n in $k.GetValueNames() | Where-Object { $_ -match '^[a-z]$' }) { $v = "$($k.GetValue($n))" -replace '\\1$', ''; if (Es-ComandoSospechoso $v) { [pscustomobject]@{ Usuario = $p.Usuario; Origen = 'Win+R'; Comando = Ocultar-Secretos $v } } } }
         }
         if ($p.Cargado) {
             # Barra de direcciones del Explorador: solo lo sospechoso, no las carpetas visitadas.
             $k = Get-Item "$($p.Registro)\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths" -ErrorAction SilentlyContinue
-            if ($k) { foreach ($n in $k.GetValueNames()) { $v = "$($k.GetValue($n))"; if ($v -match $PatronComandoSospechoso) { [pscustomobject]@{ Usuario = $p.Usuario; Origen = 'Barra del Explorador'; Comando = Ocultar-Secretos $v } } } }
+            if ($k) { foreach ($n in $k.GetValueNames()) { $v = "$($k.GetValue($n))"; if (Es-ComandoSospechoso $v) { [pscustomobject]@{ Usuario = $p.Usuario; Origen = 'Barra del Explorador'; Comando = Ocultar-Secretos $v } } } }
         }
         $h = "$($p.Ruta)\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
-        if (Test-Path -LiteralPath $h) { Get-Content -LiteralPath $h | Where-Object { $_ -match $PatronComandoSospechoso } | ForEach-Object { [pscustomobject]@{ Usuario = $p.Usuario; Origen = 'PowerShell'; Comando = Ocultar-Secretos $_ } } }
+        if (Test-Path -LiteralPath $h) { Get-Content -LiteralPath $h | Where-Object { Es-ComandoSospechoso $_ } | ForEach-Object { [pscustomobject]@{ Usuario = $p.Usuario; Origen = 'PowerShell'; Comando = Ocultar-Secretos $_ } } }
     })
     Guardar-Csv 'comandos-sospechosos' $c
     foreach ($x in $c) { Indicio 'Sospechoso' "Comando pegado ($($x.Origen))" "$($x.Usuario): $($x.Comando)" }
@@ -71,7 +71,7 @@ $i = 0
 $pers = @(foreach ($x in $pers) {
     $i++; Avance "Elemento de inicio $i de $($pers.Count)" $x.Nombre (100 * $i / $pers.Count)
     $exe = Obtener-RutaExe $x.Comando; $f = Obtener-Firma $exe; $m = @()
-    if ($x.Comando -match $PatronComandoSospechoso) { $m += 'comando sospechoso' }
+    if (Es-ComandoSospechoso $x.Comando) { $m += 'comando sospechoso' }
     if (Firma-Mala $f.Estado) { $m += "firma: $($f.Estado)" }
     if ($exe -match '(?i)\.(vbs|js|hta|bat|cmd|ps1|scr)$' -or $x.Comando -match '(?i)(wscript|cscript|autoit)\S*\s.*\\Users\\') { $m += 'script al inicio' }
     if ($m) { Indicio $(if ($m -match 'comando sospechoso' -or (En-CarpetaEscribible $exe)) { 'Sospechoso' } else { 'Revisar' }) 'Persistencia' "$($x.Lugar) | $($x.Nombre) | $($m -join '; ') | $(Ocultar-Secretos $x.Comando)" }

@@ -8,6 +8,8 @@ $script:CacheFirma = @{}
 $script:RaizProyecto = Split-Path $PSScriptRoot -Parent
 
 $PatronComandoSospechoso = '(?i)\bmshta\b|(powershell|pwsh|cmd|msiexec|curl|bitsadmin|certutil|wscript|cscript|rundll32|regsvr32)(\.exe)?\b.*(https?:|\\\\\d|\s-e(nc|ncodedcommand|c)?\s|\bhidden\b|frombase64|downloadstring|invoke-expression|\biex\b)|\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b.*\|\s*(iex|invoke-expression)'
+# La descarga de este programa queda en el historial y no es sospechosa. El resto de la línea se revisa igual.
+function Es-ComandoSospechoso([string]$Linea) { ($Linea -replace '(?i)https://github\.com/TomiiC73/AnalisisPCs/archive/refs/heads/main\.zip(?=[\s"'']|$)') -match $PatronComandoSospechoso }
 $PatronPirateria = '(?i)(^|[^a-z])(crack(ed)?|keygen|kmspico|kmsauto|kms[ _-]?tools?|activador|re-?loader|autokms|aact|hwidgen)([^a-z]|$)'
 $PatronRemoto = '(?i)anydesk|teamviewer|rustdesk|ultraviewer|screenconnect|connectwise|logmein|gotoassist|gotomypc|splashtop|ammyy|supremo|remoteutilities|remote utilities|radmin|tightvnc|ultravnc|realvnc|vncserver|winvnc|dwagent|dwservice|chrome ?remote ?desktop|remoting_host|chromoting|\batera|meshagent|mesh agent|netsupport|aeroadmin|parsec|zohoassist|zoho assist|hoptodesk|ngrok|cloudflared|action1|simplehelp|litemanager|anyviewer|iperius ?remote|rutserv|tailscale|zerotier'
 
