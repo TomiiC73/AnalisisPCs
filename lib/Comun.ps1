@@ -169,7 +169,7 @@ function Es-No([string]$t) { $t -match '^(?i)no?$' }
 # Oculta contraseñas y tokens antes de guardar una línea de comandos.
 function Ocultar-Secretos([string]$t) {
     if (-not $t) { return $t }
-    $t = $t -replace '(?i)((?:password|passwd|pwd|pass|clave|contrase.a|token|secret|api[_-]?key|private[_-]?key|mnemonic|seed)["'']?\s*[=: ]\s*)("[^"]*"|''[^'']*''|\S+)', '$1***'
+    $t = $t -replace '(?i)((?:password|passwd|pwd|(?<!by)pass|clave|contrase.a|token|secret|api[_-]?key|private[_-]?key|mnemonic|seed)["'']?\s*[=: ]\s*)("[^"]*"|''[^'']*''|\S+)', '$1***'
     $t = $t -replace '(?i)(\s/(?:p|pass|rp):)\S+', '$1***'
     $t = $t -replace '(?i)(://[^/\s:@]+:)[^@\s]+@', '$1***@'
     $t = $t -replace '(?i)\b(0x)?[0-9a-f]{64}\b', '***'
